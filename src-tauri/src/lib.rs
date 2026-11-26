@@ -1,4 +1,358 @@
 pub mod actions;
 pub mod config;
+pub mod hotkeys;
+pub mod palette_search;
+pub mod win_focus;
 
-pub fn run() {}
+use crate::actions::audio::AudioStatus;
+use crate::actions::window_switch::RunningWindow;
+use crate::actions::ActionOutcome;
+use crate::config::{AppConfig, load_config_from_path, save_config_to_path, default_config_path};
+use crate::palette_search::{PaletteItem, PaletteItemKind};
+use std::path::PathBuf;
+use std::sync::Mutex;
+use tauri::{
+    image::Image,
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Emitter, Manager, PhysicalPosition, State, WindowEvent,
+};
+
+pub struct AppState {
+    pub config: Mutex<AppConfig>,
+    pub config_path: PathBuf,
+    pub startup_warnings: Mutex<Vec<String>>,
+}
+
+#[tauri::command]
+fn get_config(state: State<AppState>) -> Result<AppConfig, String> {
+    state
+        .config
+        .lock()
+        .map(|g| g.clone())
+        .map_err(|_| "설정 잠금 오류".to_string())
+}
+
+#[tauri::command]
+fn save_config(
+    app: AppHandle,
+    state: State<AppState>,
+    new_config: AppConfig,
+) -> Result<Vec<String>, String> {
+    save_config_to_path(&state.config_path, &new_config)?;
+    if let Ok(mut guard) = state.config.lock() {
+        *guard = new_config.clone();
+    }
+    if let Some(deck) = app.get_webview_window("deck") {
+        let _ = deck.set_always_on_top(new_config.always_on_top);
+    }
+    let hotkey_warnings = hotkeys::sync_hotkeys(&app, &new_config);
+    let _ = app.emit("config-updated", &new_config);
+    Ok(hotkey_warnings)
+}
+
+#[tauri::command]
+fn get_startup_warnings(state: State<AppState>) -> Vec<String> {
+    state
+        .startup_warnings
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn execute_tile(
+    app: AppHandle,
+    state: State<AppState>,
+    tile_id: String,
+) -> Result<ActionOutcome, String> {
+    let cfg = state
+        .config
+        .lock()
+        .map(|g| g.clone())
+        .map_err(|_| "설정 잠금 오류".to_string())?;
+    let tile = cfg
+        .tiles
+        .iter()
+        .find(|t| t.id == tile_id)
+        .ok_or_else(|| format!("타일을 찾을 수 없습니다: {}", tile_id))?;
+    let outcome = actions::execute_action(&tile.action, &cfg);
+    let _ = app.emit("action-executed", &outcome);
+    Ok(outcome)
+}
+
+#[tauri::command]
+fn execute_palette_item(
+    app: AppHandle,
+    state: State<AppState>,
+    item: PaletteItem,
+) -> Result<ActionOutcome, String> {
+    if let Some(palette) = app.get_webview_window("palette") {
+        let _ = palette.hide();
+    }
+    let cfg = state
+        .config
+        .lock()
+        .map(|g| g.clone())
+        .map_err(|_| "설정 잠금 오류".to_string())?;
+
+    let outcome = match item.item_kind {
+        PaletteItemKind::Tile { tile_id } => {
+            if let Some(tile) = cfg.tiles.iter().find(|t| t.id == tile_id) {
+                actions::execute_action(&tile.action, &cfg)
+            } else {
+                ActionOutcome {
+                    ok: false,
+                    message: "타일을 찾을 수 없습니다.".to_string(),
+                    audio_status: None,
+                }
+            }
+        }
+        PaletteItemKind::BuiltIn { action } => actions::execute_action(&action, &cfg),
+        PaletteItemKind::SetVolume { percent } => match actions::audio::set_master_volume(percent) {
+            Ok(vol) => ActionOutcome {
+                ok: true,
+                message: format!("볼륨 {}% 설정", vol),
+                audio_status: actions::audio::get_audio_status(&cfg.browser_processes).ok(),
+            },
+            Err(e) => ActionOutcome {
+                ok: false,
+                message: e,
+                audio_status: None,
+            },
+        },
+        PaletteItemKind::FocusWindow { hwnd } => match actions::window_switch::focus_hwnd(hwnd) {
+            Ok(()) => ActionOutcome {
+                ok: true,
+                message: format!("창 전환: {}", item.title),
+                audio_status: None,
+            },
+            Err(e) => ActionOutcome {
+                ok: false,
+                message: e,
+                audio_status: None,
+            },
+        },
+    };
+    let _ = app.emit("action-executed", &outcome);
+    Ok(outcome)
+}
+
+#[tauri::command]
+fn get_audio_status(state: State<AppState>) -> Result<AudioStatus, String> {
+    let browsers = state
+        .config
+        .lock()
+        .map(|g| g.browser_processes.clone())
+        .map_err(|_| "설정 잠금 오류".to_string())?;
+    actions::audio::get_audio_status(&browsers)
+}
+
+#[tauri::command]
+fn set_master_volume(state: State<AppState>, percent: u8) -> Result<AudioStatus, String> {
+    actions::audio::set_master_volume(percent)?;
+    let browsers = state
+        .config
+        .lock()
+        .map(|g| g.browser_processes.clone())
+        .map_err(|_| "설정 잠금 오류".to_string())?;
+    actions::audio::get_audio_status(&browsers)
+}
+
+#[tauri::command]
+fn set_deck_interactive(app: AppHandle, interactive: bool) -> Result<(), String> {
+    if let Some(deck) = app.get_webview_window("deck") {
+        win_focus::set_no_activate(&deck, !interactive)?;
+        if interactive {
+            let _ = deck.set_focus();
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn search_palette_items(state: State<AppState>, query: String) -> Result<Vec<PaletteItem>, String> {
+    let cfg = state
+        .config
+        .lock()
+        .map(|g| g.clone())
+        .map_err(|_| "설정 잠금 오류".to_string())?;
+    let windows = actions::window_switch::list_running_windows();
+    Ok(palette_search::search_palette(&query, &cfg, &windows))
+}
+
+#[tauri::command]
+fn list_running_windows() -> Vec<RunningWindow> {
+    actions::window_switch::list_running_windows()
+}
+
+#[tauri::command]
+fn hide_palette(app: AppHandle) {
+    if let Some(palette) = app.get_webview_window("palette") {
+        let _ = palette.hide();
+    }
+}
+
+#[tauri::command]
+fn hide_deck(app: AppHandle) {
+    if let Some(deck) = app.get_webview_window("deck") {
+        let _ = deck.hide();
+    }
+}
+
+#[tauri::command]
+fn set_always_on_top(
+    app: AppHandle,
+    state: State<AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    if let Some(deck) = app.get_webview_window("deck") {
+        deck.set_always_on_top(enabled)
+            .map_err(|e| format!("항상 위 설정 실패: {}", e))?;
+    }
+    let cfg_clone = {
+        let mut guard = state
+            .config
+            .lock()
+            .map_err(|_| "설정 잠금 오류".to_string())?;
+        guard.always_on_top = enabled;
+        guard.clone()
+    };
+    save_config_to_path(&state.config_path, &cfg_clone)?;
+    Ok(())
+}
+
+#[tauri::command]
+fn open_config_folder(state: State<AppState>) -> Result<(), String> {
+    if let Some(parent) = state.config_path.parent() {
+        actions::screenshot::open_folder(&parent.to_string_lossy())
+    } else {
+        Err("설정 폴더 경로를 확인할 수 없습니다.".to_string())
+    }
+}
+
+pub fn run() {
+    let config_path = default_config_path();
+    let (initial_cfg, load_warning) = load_config_from_path(&config_path);
+    let mut warnings = Vec::new();
+    if let Some(w) = load_warning {
+        warnings.push(w);
+    }
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .manage(AppState {
+            config: Mutex::new(initial_cfg.clone()),
+            config_path,
+            startup_warnings: Mutex::new(warnings),
+        })
+        .setup(move |app| {
+            let handle = app.handle();
+
+            // System tray
+            let show_deck = MenuItem::with_id(handle, "toggle_deck", "덱 보이기 / 숨기기", true, None::<&str>)?;
+            let open_palette = MenuItem::with_id(handle, "open_palette", "퀵 명령어 열기", true, None::<&str>)?;
+            let open_cfg = MenuItem::with_id(handle, "open_cfg", "설정 폴더 열기", true, None::<&str>)?;
+            let quit = MenuItem::with_id(handle, "quit", "종료", true, None::<&str>)?;
+            let menu = Menu::with_items(handle, &[&show_deck, &open_palette, &open_cfg, &quit])?;
+
+            let icon = Image::from_bytes(include_bytes!("../icons/icon.png"))?;
+            let _tray = TrayIconBuilder::new()
+                .icon(icon)
+                .tooltip("MiniDeck")
+                .menu(&menu)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "toggle_deck" => hotkeys::toggle_deck_window(app),
+                    "open_palette" => hotkeys::open_palette_window(app),
+                    "open_cfg" => {
+                        let state = app.state::<AppState>();
+                        if let Some(parent) = state.config_path.parent() {
+                            let _ = actions::screenshot::open_folder(&parent.to_string_lossy());
+                        }
+                    }
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        hotkeys::toggle_deck_window(tray.app_handle());
+                    }
+                })
+                .build(app)?;
+
+            // Configure deck window
+            if let Some(deck) = app.get_webview_window("deck") {
+                if let Some((x, y)) = initial_cfg.window_position {
+                    let _ = deck.set_position(PhysicalPosition::new(x, y));
+                }
+                let _ = deck.set_always_on_top(initial_cfg.always_on_top);
+                let _ = win_focus::set_no_activate(&deck, true);
+
+                let deck_handle = handle.clone();
+                let deck_win = deck.clone();
+                deck.on_window_event(move |event| match event {
+                    WindowEvent::CloseRequested { api, .. } => {
+                        api.prevent_close();
+                        let _ = deck_win.hide();
+                    }
+                    WindowEvent::Moved(pos) => {
+                        let state = deck_handle.state::<AppState>();
+                        if let Ok(mut guard) = state.config.lock() {
+                            guard.window_position = Some((pos.x, pos.y));
+                            let _ = save_config_to_path(&state.config_path, &guard);
+                        };
+                    }
+                    _ => {}
+                });
+            }
+
+            // Configure palette window (hide on blur)
+            if let Some(palette) = app.get_webview_window("palette") {
+                let pal_win = palette.clone();
+                palette.on_window_event(move |event| match event {
+                    WindowEvent::Focused(false) => {
+                        let _ = pal_win.hide();
+                    }
+                    WindowEvent::CloseRequested { api, .. } => {
+                        api.prevent_close();
+                        let _ = pal_win.hide();
+                    }
+                    _ => {}
+                });
+            }
+
+            // Register global hotkeys
+            let hk_warnings = hotkeys::sync_hotkeys(handle, &initial_cfg);
+            if !hk_warnings.is_empty() {
+                let state = handle.state::<AppState>();
+                if let Ok(mut guard) = state.startup_warnings.lock() {
+                    guard.extend(hk_warnings);
+                };
+            }
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_config,
+            save_config,
+            get_startup_warnings,
+            execute_tile,
+            execute_palette_item,
+            get_audio_status,
+            set_master_volume,
+            set_deck_interactive,
+            search_palette_items,
+            list_running_windows,
+            hide_palette,
+            hide_deck,
+            set_always_on_top,
+            open_config_folder,
+        ])
+        .run(tauri::generate_context!())
+        .expect("MiniDeck 실행 중 오류가 발생했습니다.");
+}
