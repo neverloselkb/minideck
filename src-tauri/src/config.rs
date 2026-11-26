@@ -271,7 +271,13 @@ pub fn save_config_to_path(path: &Path, cfg: &AppConfig) -> Result<(), String> {
     }
     let json = serde_json::to_string_pretty(cfg)
         .map_err(|e| format!("설정 직렬화 실패: {}", e))?;
-    std::fs::write(path, json).map_err(|e| format!("설정 저장 실패: {}", e))
+    let tmp_path = path.with_extension("json.tmp");
+    std::fs::write(&tmp_path, &json).map_err(|e| format!("임시 설정 저장 실패: {}", e))?;
+    if std::fs::rename(&tmp_path, path).is_err() {
+        std::fs::write(path, json).map_err(|e| format!("설정 저장 실패: {}", e))?;
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

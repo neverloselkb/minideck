@@ -12,21 +12,60 @@ const ACTION_LABELS: Record<ActionConfig["type"], string> = {
   switch_window: "특정 프로그램으로 화면 전환",
 };
 
+let modalOpen = false;
+
+const MODIFIER_CODES = new Set([
+  "ControlLeft",
+  "ControlRight",
+  "ShiftLeft",
+  "ShiftRight",
+  "AltLeft",
+  "AltRight",
+  "MetaLeft",
+  "MetaRight",
+]);
+
+function codeToShortcutKey(code: string): string | null {
+  if (!code || MODIFIER_CODES.has(code)) return null;
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+  if (/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) return code;
+  const direct = new Set([
+    "Space",
+    "Equal",
+    "Minus",
+    "BracketLeft",
+    "BracketRight",
+    "Backslash",
+    "Semicolon",
+    "Quote",
+    "Comma",
+    "Period",
+    "Slash",
+    "Backquote",
+    "ArrowUp",
+    "ArrowDown",
+    "ArrowLeft",
+    "ArrowRight",
+    "Home",
+    "End",
+    "PageUp",
+    "PageDown",
+    "Insert",
+    "Tab",
+  ]);
+  return direct.has(code) ? code : null;
+}
+
 function formatRecordedKey(e: KeyboardEvent): string | null {
-  const ignore = ["Control", "Shift", "Alt", "Meta"];
-  if (ignore.includes(e.key)) return null;
+  const mainKey = codeToShortcutKey(e.code);
+  if (!mainKey) return null;
   const parts: string[] = [];
   if (e.ctrlKey) parts.push("Ctrl");
   if (e.altKey) parts.push("Alt");
   if (e.shiftKey) parts.push("Shift");
   if (e.metaKey) parts.push("Super");
-  const key =
-    e.key === " "
-      ? "Space"
-      : e.key.length === 1
-      ? e.key.toUpperCase()
-      : e.key;
-  parts.push(key);
+  parts.push(mainKey);
   return parts.join("+");
 }
 
@@ -56,6 +95,8 @@ export async function openTileEditorModal(
   tileIndex: number | null,
   onSaved: (updated: AppConfig, warnings: string[]) => void
 ): Promise<void> {
+  if (modalOpen) return;
+  modalOpen = true;
   await api.setDeckInteractive(true);
 
   const isEdit = tileIndex !== null;
@@ -76,6 +117,7 @@ export async function openTileEditorModal(
 
   const close = async () => {
     backdrop.remove();
+    modalOpen = false;
     await api.setDeckInteractive(false);
   };
 
@@ -257,9 +299,13 @@ export async function openTileEditorModal(
       if (tileIndex === null) return;
       const next = structuredClone(config);
       next.tiles.splice(tileIndex, 1);
-      const warnings = await api.saveConfig(next);
-      onSaved(next, warnings);
-      await close();
+      try {
+        const warnings = await api.saveConfig(next);
+        onSaved(next, warnings);
+        await close();
+      } catch (err) {
+        onSaved(config, [`저장 실패: ${String(err)}`]);
+      }
     });
 
     const moveTile = async (dir: -1 | 1) => {
@@ -271,9 +317,13 @@ export async function openTileEditorModal(
       next.tiles[tileIndex] = draft;
       const [moved] = next.tiles.splice(tileIndex, 1);
       next.tiles.splice(targetIdx, 0, moved);
-      const warnings = await api.saveConfig(next);
-      onSaved(next, warnings);
-      await close();
+      try {
+        const warnings = await api.saveConfig(next);
+        onSaved(next, warnings);
+        await close();
+      } catch (err) {
+        onSaved(config, [`저장 실패: ${String(err)}`]);
+      }
     };
 
     backdrop.querySelector("#m-left")?.addEventListener("click", () => void moveTile(-1));
@@ -287,9 +337,13 @@ export async function openTileEditorModal(
       } else {
         next.tiles.push(draft);
       }
-      const warnings = await api.saveConfig(next);
-      onSaved(next, warnings);
-      await close();
+      try {
+        const warnings = await api.saveConfig(next);
+        onSaved(next, warnings);
+        await close();
+      } catch (err) {
+        onSaved(config, [`저장 실패: ${String(err)}`]);
+      }
     });
   };
 
@@ -301,6 +355,8 @@ export async function openSettingsModal(
   config: AppConfig,
   onSaved: (updated: AppConfig, warnings: string[]) => void
 ): Promise<void> {
+  if (modalOpen) return;
+  modalOpen = true;
   await api.setDeckInteractive(true);
 
   const backdrop = document.createElement("div");
@@ -308,6 +364,7 @@ export async function openSettingsModal(
 
   const close = async () => {
     backdrop.remove();
+    modalOpen = false;
     await api.setDeckInteractive(false);
   };
 
@@ -380,9 +437,13 @@ export async function openSettingsModal(
       .map((s) => s.trim())
       .filter(Boolean);
 
-    const warnings = await api.saveConfig(next);
-    onSaved(next, warnings);
-    await close();
+    try {
+      const warnings = await api.saveConfig(next);
+      onSaved(next, warnings);
+      await close();
+    } catch (err) {
+      onSaved(config, [`설정 저장 실패: ${String(err)}`]);
+    }
   });
 
   document.body.appendChild(backdrop);

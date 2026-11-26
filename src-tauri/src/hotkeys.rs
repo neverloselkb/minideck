@@ -19,8 +19,17 @@ pub fn toggle_deck_window(app: &AppHandle) {
         if visible {
             let _ = deck.hide();
         } else {
-            let _ = deck.show();
-            let _ = win_focus::set_no_activate(&deck, true);
+            let interactive = app
+                .state::<AppState>()
+                .deck_interactive
+                .load(std::sync::atomic::Ordering::Relaxed);
+            if interactive {
+                let _ = win_focus::set_no_activate(&deck, false);
+                let _ = deck.show();
+                let _ = deck.set_focus();
+            } else {
+                let _ = win_focus::show_no_activate(&deck);
+            }
             let _ = deck.emit("deck-shown", ());
         }
     }

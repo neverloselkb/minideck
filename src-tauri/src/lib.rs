@@ -10,7 +10,9 @@ use crate::actions::ActionOutcome;
 use crate::config::{AppConfig, load_config_from_path, save_config_to_path, default_config_path};
 use crate::palette_search::{PaletteItem, PaletteItemKind};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use tauri::{
     image::Image,
     menu::{Menu, MenuItem},
@@ -22,6 +24,7 @@ pub struct AppState {
     pub config: Mutex<AppConfig>,
     pub config_path: PathBuf,
     pub startup_warnings: Mutex<Vec<String>>,
+    pub deck_interactive: AtomicBool,
 }
 
 #[tauri::command]
@@ -160,7 +163,12 @@ fn set_master_volume(state: State<AppState>, percent: u8) -> Result<AudioStatus,
 }
 
 #[tauri::command]
-fn set_deck_interactive(app: AppHandle, interactive: bool) -> Result<(), String> {
+fn set_deck_interactive(
+    app: AppHandle,
+    state: State<AppState>,
+    interactive: bool,
+) -> Result<(), String> {
+    state.deck_interactive.store(interactive, Ordering::Relaxed);
     if let Some(deck) = app.get_webview_window("deck") {
         win_focus::set_no_activate(&deck, !interactive)?;
         if interactive {
@@ -245,6 +253,7 @@ pub fn run() {
             config: Mutex::new(initial_cfg.clone()),
             config_path,
             startup_warnings: Mutex::new(warnings),
+            deck_interactive: AtomicBool::new(false),
         })
         .setup(move |app| {
             let handle = app.handle();
@@ -288,23 +297,50 @@ pub fn run() {
             // Configure deck window
             if let Some(deck) = app.get_webview_window("deck") {
                 if let Some((x, y)) = initial_cfg.window_position {
-                    let _ = deck.set_position(PhysicalPosition::new(x, y));
+                    let monitors: Vec<(i32, i32, u32, u32)> = deck
+                        .available_monitors()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|m| {
+                            let p = m.position();
+                            let s = m.size();
+                            (p.x, p.y, s.width, s.height)
+                        })
+                        .collect();
+                    if win_focus::is_position_on_any_monitor(x, y, &monitors) {
+                        let _ = deck.set_position(PhysicalPosition::new(x, y));
+                    }
                 }
                 let _ = deck.set_always_on_top(initial_cfg.always_on_top);
                 let _ = win_focus::set_no_activate(&deck, true);
 
                 let deck_handle = handle.clone();
                 let deck_win = deck.clone();
+                let last_pos_save = Mutex::new(Instant::now() - Duration::from_secs(10));
                 deck.on_window_event(move |event| match event {
                     WindowEvent::CloseRequested { api, .. } => {
                         api.prevent_close();
+                        let state = deck_handle.state::<AppState>();
+                        if let Ok(guard) = state.config.lock() {
+                            let _ = save_config_to_path(&state.config_path, &guard);
+                        };
                         let _ = deck_win.hide();
                     }
                     WindowEvent::Moved(pos) => {
+                        if deck_win.is_minimized().unwrap_or(false)
+                            || !win_focus::is_valid_saved_position(pos.x, pos.y)
+                        {
+                            return;
+                        }
                         let state = deck_handle.state::<AppState>();
                         if let Ok(mut guard) = state.config.lock() {
                             guard.window_position = Some((pos.x, pos.y));
-                            let _ = save_config_to_path(&state.config_path, &guard);
+                            if let Ok(mut last) = last_pos_save.lock() {
+                                if last.elapsed() >= Duration::from_millis(500) {
+                                    let _ = save_config_to_path(&state.config_path, &guard);
+                                    *last = Instant::now();
+                                }
+                            }
                         };
                     }
                     _ => {}
