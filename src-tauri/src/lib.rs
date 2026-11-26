@@ -169,10 +169,21 @@ fn set_deck_interactive(
     state: State<AppState>,
     interactive: bool,
 ) -> Result<(), String> {
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+
     state.deck_interactive.store(interactive, Ordering::Relaxed);
+    if interactive {
+        let _ = app.global_shortcut().unregister_all();
+    } else if let Ok(cfg) = state.config.lock() {
+        let _ = hotkeys::sync_hotkeys(&app, &cfg);
+    }
+
     if let Some(deck) = app.get_webview_window("deck") {
         win_focus::set_no_activate(&deck, !interactive)?;
         if interactive {
+            if let Ok(raw) = deck.hwnd() {
+                let _ = actions::window_switch::focus_hwnd(raw.0 as isize);
+            }
             let _ = deck.set_focus();
         }
     }

@@ -228,8 +228,11 @@ export async function openTileEditorModal(
           ${actionFieldsHtml}
 
           <div class="field">
-            <label>글로벌 단축키 (클릭 후 키 입력, Backspace로 해제)</label>
-            <input id="f-hotkey" type="text" readonly value="${escapeAttr(draft.hotkey ?? "")}" placeholder="미지정" />
+            <label>글로벌 단축키 (직접 입력하거나 '키 녹화' 클릭, 예: Ctrl+M)</label>
+            <div class="form-row">
+              <input id="f-hotkey" type="text" value="${escapeAttr(draft.hotkey ?? "")}" placeholder="예: Ctrl+M, Ctrl+Alt+M" />
+              <button type="button" class="btn" id="m-record-hk" style="white-space: nowrap;">🎹 키 녹화</button>
+            </div>
           </div>
         </div>
 
@@ -309,17 +312,41 @@ export async function openTileEditorModal(
     });
 
     const hkInput = backdrop.querySelector("#f-hotkey") as HTMLInputElement;
+    const recordBtn = backdrop.querySelector("#m-record-hk") as HTMLButtonElement;
+    let recordingHotkey = false;
+
+    const setRecording = (on: boolean) => {
+      recordingHotkey = on;
+      recordBtn.textContent = on ? "⏹ 입력 대기..." : "🎹 키 녹화";
+      recordBtn.classList.toggle("btn-primary", on);
+      if (on) {
+        hkInput.focus();
+      }
+    };
+
+    recordBtn?.addEventListener("click", () => {
+      setRecording(!recordingHotkey);
+    });
+
     hkInput?.addEventListener("keydown", (e) => {
+      if (!recordingHotkey) return;
       e.preventDefault();
-      if (e.key === "Backspace" || e.key === "Delete" || e.key === "Escape") {
+      e.stopPropagation();
+      if (e.key === "Escape") {
+        setRecording(false);
+        return;
+      }
+      if (e.key === "Backspace" || e.key === "Delete") {
         hkInput.value = "";
         draft.hotkey = null;
+        setRecording(false);
         return;
       }
       const combo = formatRecordedKey(e);
       if (combo) {
         hkInput.value = combo;
         draft.hotkey = combo;
+        setRecording(false);
       }
     });
 
