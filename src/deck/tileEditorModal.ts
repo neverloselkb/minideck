@@ -72,9 +72,9 @@ function formatRecordedKey(e: KeyboardEvent): string | null {
 function defaultActionForType(type: ActionConfig["type"]): ActionConfig {
   switch (type) {
     case "browser_mute":
-      return { type: "browser_mute" };
+      return { type: "browser_mute", browser: null, site: null };
     case "media_play_pause":
-      return { type: "media_play_pause" };
+      return { type: "media_play_pause", browser: null, site: null };
     case "volume_delta":
       return { type: "volume_delta", delta: 5 };
     case "master_mute":
@@ -124,6 +124,32 @@ export async function openTileEditorModal(
   const render = () => {
     const actionFieldsHtml = (() => {
       switch (draft.action.type) {
+        case "browser_mute":
+        case "media_play_pause": {
+          const curBrowser = draft.action.browser ?? "";
+          const curSite = draft.action.site ?? "";
+          return `
+            <div class="field">
+              <label>대상 브라우저 (선택 — 비우면 연결된 브라우저 전체)</label>
+              <select id="f-browser">
+                <option value="" ${curBrowser === "" ? "selected" : ""}>전체 (자동)</option>
+                <option value="chrome" ${curBrowser === "chrome" ? "selected" : ""}>Chrome</option>
+                <option value="edge" ${curBrowser === "edge" ? "selected" : ""}>Edge</option>
+                <option value="whale" ${curBrowser === "whale" ? "selected" : ""}>Whale</option>
+                <option value="brave" ${curBrowser === "brave" ? "selected" : ""}>Brave</option>
+                <option value="opera" ${curBrowser === "opera" ? "selected" : ""}>Opera</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>대상 사이트 (선택 — 비활성 탭도 개별 제어)</label>
+              <input id="f-site" type="text" list="site-presets" value="${escapeAttr(curSite)}" placeholder="예: youtube.com, chzzk.naver.com (비우면 활성 미디어 탭)" />
+              <datalist id="site-presets">
+                <option value="youtube.com">YouTube</option>
+                <option value="chzzk.naver.com">치지직 (Chzzk)</option>
+                <option value="twitch.tv">Twitch</option>
+              </datalist>
+            </div>`;
+        }
         case "volume_delta":
           return `
             <div class="field">
@@ -240,7 +266,12 @@ export async function openTileEditorModal(
       ).value.trim();
       draft.hotkey = hk.length > 0 ? hk : null;
 
-      if (draft.action.type === "volume_delta") {
+      if (draft.action.type === "browser_mute" || draft.action.type === "media_play_pause") {
+        const b = (backdrop.querySelector("#f-browser") as HTMLSelectElement).value.trim();
+        const s = (backdrop.querySelector("#f-site") as HTMLInputElement).value.trim();
+        draft.action.browser = b || null;
+        draft.action.site = s || null;
+      } else if (draft.action.type === "volume_delta") {
         const val = parseInt(
           (backdrop.querySelector("#f-delta") as HTMLInputElement).value,
           10

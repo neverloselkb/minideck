@@ -118,7 +118,10 @@ pub fn search_palette(
             "mute chzzk youtube 치지직 유튜브 음소거",
             "브라우저 오디오만 음소거/해제",
             "🔇",
-            ActionConfig::BrowserMute,
+            ActionConfig::BrowserMute {
+                browser: None,
+                site: None,
+            },
         ),
         (
             "builtin-play-pause",
@@ -126,7 +129,10 @@ pub fn search_palette(
             "play pause media 재생 정지 일시정지",
             "포커스 유지하며 재생 토글",
             "⏯️",
-            ActionConfig::MediaPlayPause,
+            ActionConfig::MediaPlayPause {
+                browser: None,
+                site: None,
+            },
         ),
         (
             "builtin-screenshot",
@@ -217,7 +223,7 @@ mod tests {
         assert!(mute.iter().any(|i| matches!(
             i.item_kind,
             PaletteItemKind::BuiltIn {
-                action: ActionConfig::BrowserMute
+                action: ActionConfig::BrowserMute { .. }
             }
         )));
 
@@ -225,7 +231,7 @@ mod tests {
         assert!(play.iter().any(|i| matches!(
             i.item_kind,
             PaletteItemKind::BuiltIn {
-                action: ActionConfig::MediaPlayPause
+                action: ActionConfig::MediaPlayPause { .. }
             }
         )));
 

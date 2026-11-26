@@ -4,6 +4,7 @@ pub mod media;
 pub mod screenshot;
 pub mod window_switch;
 
+use crate::browser_bridge::{self, BrowserCommandKind};
 use crate::config::{ActionConfig, AppConfig};
 use serde::{Deserialize, Serialize};
 
@@ -14,52 +15,138 @@ pub struct ActionOutcome {
     pub audio_status: Option<audio::AudioStatus>,
 }
 
+fn browser_filter_to_processes(browser: Option<&str>, fallback: &[String]) -> Vec<String> {
+    let Some(raw) = browser.map(str::trim).filter(|s| !s.is_empty()) else {
+        return fallback.to_vec();
+    };
+    match browser_bridge::normalize_browser_name(raw).as_str() {
+        "chrome" => vec!["chrome.exe".to_string()],
+        "edge" => vec!["msedge.exe".to_string()],
+        "whale" => vec!["whale.exe".to_string()],
+        "brave" => vec!["brave.exe".to_string()],
+        "opera" => vec!["opera.exe".to_string()],
+        "firefox" => vec!["firefox.exe".to_string()],
+        other => {
+            if other.ends_with(".exe") {
+                vec![other.to_string()]
+            } else {
+                vec![format!("{}.exe", other)]
+            }
+        }
+    }
+}
+
 pub fn execute_action(action: &ActionConfig, cfg: &AppConfig) -> ActionOutcome {
     match action {
-        ActionConfig::BrowserMute => match audio::toggle_browser_mute(&cfg.browser_processes) {
-            Ok(outcome) => {
-                let status = audio::get_audio_status(&cfg.browser_processes).ok();
-                if outcome.affected_sessions == 0 {
-                    ActionOutcome {
-                        ok: true,
-                        message: "소리 재생 중인 브라우저 세션이 없습니다.".to_string(),
-                        audio_status: status,
+        ActionConfig::BrowserMute { browser, site } => {
+            let has_site = site.as_deref().map(str::trim).is_some_and(|s| !s.is_empty());
+            match browser_bridge::send_command(
+                browser.as_deref(),
+                site.as_deref(),
+                BrowserCommandKind::ToggleMute,
+            ) {
+                Ok(Some(res)) => ActionOutcome {
+                    ok: res.ok,
+                    message: res.message,
+                    audio_status: audio::get_audio_status(&cfg.browser_processes).ok(),
+                },
+                Err(e) => ActionOutcome {
+                    ok: false,
+                    message: e,
+                    audio_status: None,
+                },
+                Ok(None) => {
+                    if has_site {
+                        return ActionOutcome {
+                            ok: false,
+                            message: "브라우저 확장프로그램이 연결되지 않았습니다. (browser-extension 로드 필요)".to_string(),
+                            audio_status: None,
+                        };
                     }
-                } else if outcome.muted {
-                    ActionOutcome {
-                        ok: true,
-                        message: format!("브라우저 음소거 ({}개 세션)", outcome.affected_sessions),
-                        audio_status: status,
-                    }
-                } else {
-                    ActionOutcome {
-                        ok: true,
-                        message: format!(
-                            "브라우저 음소거 해제 ({}개 세션)",
-                            outcome.affected_sessions
-                        ),
-                        audio_status: status,
+                    let target_procs =
+                        browser_filter_to_processes(browser.as_deref(), &cfg.browser_processes);
+                    match audio::toggle_browser_mute(&target_procs) {
+                        Ok(outcome) => {
+                            let status = audio::get_audio_status(&cfg.browser_processes).ok();
+                            if outcome.affected_sessions == 0 {
+                                ActionOutcome {
+                                    ok: true,
+                                    message: "소리 재생 중인 브라우저 세션이 없습니다.".to_string(),
+                                    audio_status: status,
+                                }
+                            } else if outcome.muted {
+                                ActionOutcome {
+                                    ok: true,
+                                    message: format!(
+                                        "브라우저 음소거 ({}개 세션)",
+                                        outcome.affected_sessions
+                                    ),
+                                    audio_status: status,
+                                }
+                            } else {
+                                ActionOutcome {
+                                    ok: true,
+                                    message: format!(
+                                        "브라우저 음소거 해제 ({}개 세션)",
+                                        outcome.affected_sessions
+                                    ),
+                                    audio_status: status,
+                                }
+                            }
+                        }
+                        Err(e) => ActionOutcome {
+                            ok: false,
+                            message: e,
+                            audio_status: None,
+                        },
                     }
                 }
             }
-            Err(e) => ActionOutcome {
-                ok: false,
-                message: e,
-                audio_status: None,
-            },
-        },
-        ActionConfig::MediaPlayPause => match media::toggle_media_play_pause() {
-            Ok(()) => ActionOutcome {
-                ok: true,
-                message: "재생 / 일시정지 토글".to_string(),
-                audio_status: None,
-            },
-            Err(e) => ActionOutcome {
-                ok: false,
-                message: e,
-                audio_status: None,
-            },
-        },
+        }
+        ActionConfig::MediaPlayPause { browser, site } => {
+            let has_filter = site.as_deref().map(str::trim).is_some_and(|s| !s.is_empty())
+                || browser
+                    .as_deref()
+                    .map(str::trim)
+                    .is_some_and(|s| !s.is_empty());
+            match browser_bridge::send_command(
+                browser.as_deref(),
+                site.as_deref(),
+                BrowserCommandKind::TogglePlayPause,
+            ) {
+                Ok(Some(res)) => ActionOutcome {
+                    ok: res.ok,
+                    message: res.message,
+                    audio_status: None,
+                },
+                Err(e) => ActionOutcome {
+                    ok: false,
+                    message: e,
+                    audio_status: None,
+                },
+                Ok(None) => {
+                    if has_filter {
+                        return ActionOutcome {
+                            ok: false,
+                            message: "브라우저 확장프로그램이 연결되지 않았습니다. (browser-extension 로드 필요)".to_string(),
+                            audio_status: None,
+                        };
+                    }
+                    match media::toggle_media_play_pause() {
+                        Ok(()) => ActionOutcome {
+                            ok: true,
+                            message: "재생 / 일시정지 토글".to_string(),
+                            audio_status: None,
+                        },
+                        Err(e) => ActionOutcome {
+                            ok: false,
+                            message: e,
+                            audio_status: None,
+                        },
+                    }
+                }
+            }
+        }
         ActionConfig::VolumeDelta { delta } => match audio::adjust_master_volume(*delta) {
             Ok(vol) => ActionOutcome {
                 ok: true,

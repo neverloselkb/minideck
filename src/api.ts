@@ -30,6 +30,8 @@ export const api = {
   setAlwaysOnTop: (enabled: boolean) =>
     invoke<void>("set_always_on_top", { enabled }),
   openConfigFolder: () => invoke<void>("open_config_folder"),
+  getConnectedBrowsers: () => invoke<string[]>("get_connected_browsers"),
+  openExtensionFolder: () => invoke<void>("open_extension_folder"),
 
   onActionExecuted: (cb: (outcome: ActionOutcome) => void): Promise<UnlistenFn> =>
     listen<ActionOutcome>("action-executed", (e) => cb(e.payload)),

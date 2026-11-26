@@ -15,6 +15,7 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
           <span data-tauri-drag-region>MiniDeck</span>
         </div>
         <div class="topbar-actions">
+          <button class="icon-btn" id="btn-ext" title="브라우저 확장프로그램 연결 상태 (클릭 시 폴더 열기)">🧩</button>
           <button class="icon-btn" id="btn-pin" title="항상 위 고정">📌</button>
           <button class="icon-btn" id="btn-settings" title="설정">⚙️</button>
           <button class="icon-btn" id="btn-hide" title="트레이로 숨기기">─</button>
@@ -33,6 +34,7 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
   `;
 
   const gridEl = root.querySelector("#deck-grid") as HTMLDivElement;
+  const extBtn = root.querySelector("#btn-ext") as HTMLButtonElement;
   const pinBtn = root.querySelector("#btn-pin") as HTMLButtonElement;
   const settingsBtn = root.querySelector("#btn-settings") as HTMLButtonElement;
   const hideBtn = root.querySelector("#btn-hide") as HTMLButtonElement;
@@ -139,6 +141,28 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
     gridEl.appendChild(addBtn);
   };
 
+  const refreshExtensionStatus = async () => {
+    const connected = await api.getConnectedBrowsers().catch(() => []);
+    if (connected.length > 0) {
+      extBtn.classList.add("active");
+      extBtn.title = `브라우저 브리지 연결됨: ${connected.join(", ")} (클릭 시 확장 폴더 열기)`;
+    } else {
+      extBtn.classList.remove("active");
+      extBtn.title = "브라우저 확장프로그램 미연결 — 클릭해서 browser-extension 폴더 열기";
+    }
+  };
+
+  extBtn.addEventListener("click", async () => {
+    const connected = await api.getConnectedBrowsers().catch(() => []);
+    await refreshExtensionStatus();
+    if (connected.length > 0) {
+      showToast(`연결된 브라우저: ${connected.join(", ")}`);
+    } else {
+      await api.openExtensionFolder().catch((err) => showToast(String(err), true));
+      showToast("browser-extension 폴더를 열었습니다. 크롬/엣지에 로드해 주세요.");
+    }
+  });
+
   pinBtn.addEventListener("click", async () => {
     const next = !config.always_on_top;
     try {
@@ -199,10 +223,12 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
     audioStatus = await api.getAudioStatus().catch(() => audioStatus);
     syncVolumeUI();
     renderGrid();
+    void refreshExtensionStatus();
   });
 
   syncVolumeUI();
   renderGrid();
+  void refreshExtensionStatus();
 
   const warnings = await api.getStartupWarnings();
   if (warnings.length > 0) {

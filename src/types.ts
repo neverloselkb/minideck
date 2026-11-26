@@ -1,8 +1,8 @@
 export type ScreenshotTarget = "primary" | "active" | "all";
 
 export type ActionConfig =
-  | { type: "browser_mute" }
-  | { type: "media_play_pause" }
+  | { type: "browser_mute"; browser?: string | null; site?: string | null }
+  | { type: "media_play_pause"; browser?: string | null; site?: string | null }
   | { type: "volume_delta"; delta: number }
   | { type: "master_mute" }
   | { type: "launch"; target: string; args?: string | null }

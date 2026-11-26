@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "MiniDeck Browser Bridge",
+  "version": "0.1.0",
+  "description": "MiniDeck에서 비활성화된 유튜브·치지직 탭까지 개별 음소거 및 재생/정지할 수 있게 연결하는 초경량 브리지입니다.",
+  "permissions": ["tabs", "scripting", "alarms"],
+  "host_permissions": ["http://127.0.0.1:47821/*", "https://*/*", "http://*/*"],
+  "background": {
+    "service_worker": "background.js"
+  }
+}

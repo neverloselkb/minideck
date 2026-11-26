@@ -1,4 +1,5 @@
 pub mod actions;
+pub mod browser_bridge;
 pub mod config;
 pub mod hotkeys;
 pub mod palette_search;
@@ -239,6 +240,28 @@ fn open_config_folder(state: State<AppState>) -> Result<(), String> {
     }
 }
 
+#[tauri::command]
+fn get_connected_browsers() -> Vec<String> {
+    browser_bridge::connected_browsers()
+}
+
+#[tauri::command]
+fn open_extension_folder() -> Result<(), String> {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let sibling = dir.join("browser-extension");
+            if sibling.exists() {
+                return actions::screenshot::open_folder(&sibling.to_string_lossy());
+            }
+        }
+    }
+    let fallback = PathBuf::from(r"F:\minideck\browser-extension");
+    if fallback.exists() {
+        return actions::screenshot::open_folder(&fallback.to_string_lossy());
+    }
+    Err("browser-extension 폴더를 찾을 수 없습니다.".to_string())
+}
+
 pub fn run() {
     let config_path = default_config_path();
     let (initial_cfg, load_warning) = load_config_from_path(&config_path);
@@ -256,6 +279,7 @@ pub fn run() {
             deck_interactive: AtomicBool::new(false),
         })
         .setup(move |app| {
+            browser_bridge::start_server();
             let handle = app.handle();
 
             // System tray
@@ -388,6 +412,8 @@ pub fn run() {
             hide_deck,
             set_always_on_top,
             open_config_folder,
+            get_connected_browsers,
+            open_extension_folder,
         ])
         .run(tauri::generate_context!())
         .expect("MiniDeck 실행 중 오류가 발생했습니다.");

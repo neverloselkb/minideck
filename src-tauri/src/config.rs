@@ -18,8 +18,18 @@ impl Default for ScreenshotTarget {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ActionConfig {
-    BrowserMute,
-    MediaPlayPause,
+    BrowserMute {
+        #[serde(default)]
+        browser: Option<String>,
+        #[serde(default)]
+        site: Option<String>,
+    },
+    MediaPlayPause {
+        #[serde(default)]
+        browser: Option<String>,
+        #[serde(default)]
+        site: Option<String>,
+    },
     VolumeDelta {
         delta: i8,
     },
@@ -141,7 +151,10 @@ fn default_tiles() -> Vec<Tile> {
             icon: "🔇".to_string(),
             color: "#3b2232".to_string(),
             hotkey: Some("Ctrl+Alt+M".to_string()),
-            action: ActionConfig::BrowserMute,
+            action: ActionConfig::BrowserMute {
+                browser: None,
+                site: None,
+            },
         },
         Tile {
             id: "media-play-pause".to_string(),
@@ -149,7 +162,10 @@ fn default_tiles() -> Vec<Tile> {
             icon: "⏯️".to_string(),
             color: "#1e3246".to_string(),
             hotkey: Some("Ctrl+Alt+P".to_string()),
-            action: ActionConfig::MediaPlayPause,
+            action: ActionConfig::MediaPlayPause {
+                browser: None,
+                site: None,
+            },
         },
         Tile {
             id: "vol-down".to_string(),
@@ -303,11 +319,11 @@ mod tests {
         assert!(cfg
             .tiles
             .iter()
-            .any(|t| matches!(t.action, ActionConfig::BrowserMute)));
+            .any(|t| matches!(t.action, ActionConfig::BrowserMute { .. })));
         assert!(cfg
             .tiles
             .iter()
-            .any(|t| matches!(t.action, ActionConfig::MediaPlayPause)));
+            .any(|t| matches!(t.action, ActionConfig::MediaPlayPause { .. })));
         assert!(cfg
             .tiles
             .iter()
