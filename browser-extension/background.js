@@ -46,6 +46,29 @@ async function findTargetTabs(site) {
   });
 }
 
+function inspectMediaInPage() {
+  const elements = Array.from(document.querySelectorAll("video, audio"));
+  if (elements.length === 0) {
+    return { hasMedia: false, mediaMuted: false };
+  }
+  const target =
+    elements.find((el) => !el.paused && !el.ended) ||
+    elements.find((el) => el.tagName === "VIDEO" && el.readyState > 0) ||
+    elements[0];
+  return {
+    hasMedia: true,
+    mediaMuted: Boolean(target.muted || target.volume === 0),
+  };
+}
+
+function unmuteMediaInPage() {
+  const elements = Array.from(document.querySelectorAll("video, audio"));
+  for (const el of elements) {
+    if (el.muted) el.muted = false;
+    if (el.volume === 0) el.volume = 0.5;
+  }
+}
+
 async function handleToggleMute(site, browserName) {
   const tabs = await findTargetTabs(site);
   if (tabs.length === 0) {
@@ -59,18 +82,55 @@ async function handleToggleMute(site, browserName) {
     };
   }
 
-  const anyUnmuted = tabs.some((t) => !t.mutedInfo?.muted);
-  const nextMuted = anyUnmuted;
-  for (const tab of tabs) {
-    await chrome.tabs.update(tab.id, { muted: nextMuted });
+  // Inspect both browser tab mute and in-page <video> mute (Chzzk often auto-mutes <video>)
+  const inspected = await Promise.all(
+    tabs.map(async (tab) => {
+      const tabMuted = Boolean(tab.mutedInfo?.muted);
+      let hasMedia = false;
+      let mediaMuted = false;
+      try {
+        const res = await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          func: inspectMediaInPage,
+        });
+        const info = res?.[0]?.result;
+        if (info) {
+          hasMedia = Boolean(info.hasMedia);
+          mediaMuted = Boolean(info.mediaMuted);
+        }
+      } catch {}
+      return { tab, tabMuted, hasMedia, mediaMuted };
+    })
+  );
+
+  // If some matching tabs have <video> (e.g. live stream) and others don't (e.g. Chzzk home),
+  // target the media/audible/muted tabs so browse tabs don't invert the toggle state.
+  const mediaTargets = inspected.filter(
+    (x) => x.hasMedia || x.tab.audible || x.tabMuted
+  );
+  const targets = mediaTargets.length > 0 ? mediaTargets : inspected;
+
+  const anyEffectivelyUnmuted = targets.some((x) => !(x.tabMuted || x.mediaMuted));
+  const nextMuted = anyEffectivelyUnmuted;
+
+  for (const item of targets) {
+    await chrome.tabs.update(item.tab.id, { muted: nextMuted });
+    if (!nextMuted && item.mediaMuted) {
+      try {
+        await chrome.scripting.executeScript({
+          target: { tabId: item.tab.id },
+          func: unmuteMediaInPage,
+        });
+      } catch {}
+    }
   }
 
   const label = site ? `${site}` : "브라우저 탭";
   return {
     ok: true,
     message: nextMuted
-      ? `[${browserName}] ${label} 음소거 (${tabs.length}개 탭)`
-      : `[${browserName}] ${label} 음소거 해제 (${tabs.length}개 탭)`,
+      ? `[${browserName}] ${label} 음소거 (${targets.length}개 탭)`
+      : `[${browserName}] ${label} 음소거 해제 (${targets.length}개 탭)`,
     muted: nextMuted,
     paused: null,
   };
