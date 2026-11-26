@@ -1,0 +1,52 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "MiniDeck",
+  "version": "0.1.0",
+  "identifier": "com.minideck.app",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "deck",
+        "title": "MiniDeck",
+        "url": "index.html?view=deck",
+        "width": 440,
+        "height": 380,
+        "minWidth": 260,
+        "minHeight": 200,
+        "resizable": true,
+        "decorations": false,
+        "transparent": false,
+        "alwaysOnTop": false,
+        "visible": true
+      },
+      {
+        "label": "palette",
+        "title": "MiniDeck Command Palette",
+        "url": "index.html?view=palette",
+        "width": 520,
+        "height": 380,
+        "resizable": false,
+        "decorations": false,
+        "transparent": false,
+        "alwaysOnTop": true,
+        "center": true,
+        "skipTaskbar": true,
+        "visible": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/icon.ico", "icons/icon.png"]
+  }
+}

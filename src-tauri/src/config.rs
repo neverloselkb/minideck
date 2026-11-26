@@ -1,0 +1,354 @@
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScreenshotTarget {
+    Primary,
+    Active,
+    All,
+}
+
+impl Default for ScreenshotTarget {
+    fn default() -> Self {
+        Self::Primary
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ActionConfig {
+    BrowserMute,
+    MediaPlayPause,
+    VolumeDelta {
+        delta: i8,
+    },
+    MasterMute,
+    Launch {
+        target: String,
+        #[serde(default)]
+        args: Option<String>,
+    },
+    Screenshot {
+        #[serde(default)]
+        target: ScreenshotTarget,
+    },
+    OpenScreenshotFolder,
+    SwitchWindow {
+        #[serde(default)]
+        process_name: Option<String>,
+        #[serde(default)]
+        title_contains: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tile {
+    pub id: String,
+    pub label: String,
+    #[serde(default = "default_icon")]
+    pub icon: String,
+    #[serde(default = "default_color")]
+    pub color: String,
+    #[serde(default)]
+    pub hotkey: Option<String>,
+    pub action: ActionConfig,
+}
+
+fn default_icon() -> String {
+    "⚡".to_string()
+}
+
+fn default_color() -> String {
+    "#232836".to_string()
+}
+
+fn default_columns() -> u8 {
+    4
+}
+
+fn default_deck_toggle_hotkey() -> String {
+    "Ctrl+Shift+D".to_string()
+}
+
+fn default_palette_hotkey() -> String {
+    "Alt+Space".to_string()
+}
+
+fn default_screenshot_dir() -> String {
+    if let Some(user_dirs) = directories::UserDirs::new() {
+        if let Some(pic) = user_dirs.picture_dir() {
+            return pic.join("MiniDeck").to_string_lossy().to_string();
+        }
+        return user_dirs
+            .home_dir()
+            .join("Pictures")
+            .join("MiniDeck")
+            .to_string_lossy()
+            .to_string();
+    }
+    "Pictures\\MiniDeck".to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_browser_processes() -> Vec<String> {
+    vec![
+        "chrome.exe".to_string(),
+        "msedge.exe".to_string(),
+        "firefox.exe".to_string(),
+        "brave.exe".to_string(),
+        "whale.exe".to_string(),
+        "opera.exe".to_string(),
+    ]
+}
+
+fn default_volume_step() -> u8 {
+    5
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppConfig {
+    #[serde(default = "default_columns")]
+    pub columns: u8,
+    #[serde(default)]
+    pub always_on_top: bool,
+    #[serde(default = "default_deck_toggle_hotkey")]
+    pub deck_toggle_hotkey: String,
+    #[serde(default = "default_palette_hotkey")]
+    pub palette_hotkey: String,
+    #[serde(default = "default_screenshot_dir")]
+    pub screenshot_dir: String,
+    #[serde(default = "default_true")]
+    pub screenshot_copy_clipboard: bool,
+    #[serde(default = "default_browser_processes")]
+    pub browser_processes: Vec<String>,
+    #[serde(default = "default_volume_step")]
+    pub volume_step: u8,
+    #[serde(default)]
+    pub window_position: Option<(i32, i32)>,
+    #[serde(default = "default_tiles")]
+    pub tiles: Vec<Tile>,
+}
+
+fn default_tiles() -> Vec<Tile> {
+    vec![
+        Tile {
+            id: "browser-mute".to_string(),
+            label: "방송 음소거".to_string(),
+            icon: "🔇".to_string(),
+            color: "#3b2232".to_string(),
+            hotkey: Some("Ctrl+Alt+M".to_string()),
+            action: ActionConfig::BrowserMute,
+        },
+        Tile {
+            id: "media-play-pause".to_string(),
+            label: "재생 / 정지".to_string(),
+            icon: "⏯️".to_string(),
+            color: "#1e3246".to_string(),
+            hotkey: Some("Ctrl+Alt+P".to_string()),
+            action: ActionConfig::MediaPlayPause,
+        },
+        Tile {
+            id: "vol-down".to_string(),
+            label: "볼륨 -".to_string(),
+            icon: "🔉".to_string(),
+            color: "#22293a".to_string(),
+            hotkey: None,
+            action: ActionConfig::VolumeDelta { delta: -5 },
+        },
+        Tile {
+            id: "vol-up".to_string(),
+            label: "볼륨 +".to_string(),
+            icon: "🔊".to_string(),
+            color: "#22293a".to_string(),
+            hotkey: None,
+            action: ActionConfig::VolumeDelta { delta: 5 },
+        },
+        Tile {
+            id: "screenshot".to_string(),
+            label: "스크린샷".to_string(),
+            icon: "📸".to_string(),
+            color: "#20342f".to_string(),
+            hotkey: Some("Ctrl+Alt+S".to_string()),
+            action: ActionConfig::Screenshot {
+                target: ScreenshotTarget::Primary,
+            },
+        },
+        Tile {
+            id: "open-screenshot-folder".to_string(),
+            label: "스샷 폴더".to_string(),
+            icon: "📂".to_string(),
+            color: "#2c2b22".to_string(),
+            hotkey: None,
+            action: ActionConfig::OpenScreenshotFolder,
+        },
+        Tile {
+            id: "switch-browser".to_string(),
+            label: "브라우저 전환".to_string(),
+            icon: "🌐".to_string(),
+            color: "#252940".to_string(),
+            hotkey: None,
+            action: ActionConfig::SwitchWindow {
+                process_name: Some("chrome.exe".to_string()),
+                title_contains: None,
+            },
+        },
+        Tile {
+            id: "launch-notepad".to_string(),
+            label: "메모장 실행".to_string(),
+            icon: "📝".to_string(),
+            color: "#2a2638".to_string(),
+            hotkey: None,
+            action: ActionConfig::Launch {
+                target: "notepad.exe".to_string(),
+                args: None,
+            },
+        },
+    ]
+}
+
+pub fn default_config_path() -> PathBuf {
+    if let Some(proj_dirs) = directories::ProjectDirs::from("com", "MiniDeck", "MiniDeck") {
+        return proj_dirs.config_dir().join("config.json");
+    }
+    PathBuf::from("config.json")
+}
+
+pub fn default_config() -> AppConfig {
+    AppConfig {
+        columns: default_columns(),
+        always_on_top: false,
+        deck_toggle_hotkey: default_deck_toggle_hotkey(),
+        palette_hotkey: default_palette_hotkey(),
+        screenshot_dir: default_screenshot_dir(),
+        screenshot_copy_clipboard: default_true(),
+        browser_processes: default_browser_processes(),
+        volume_step: default_volume_step(),
+        window_position: None,
+        tiles: default_tiles(),
+    }
+}
+
+pub fn load_config_from_path(path: &Path) -> (AppConfig, Option<String>) {
+    if !path.exists() {
+        let cfg = default_config();
+        let _ = save_config_to_path(path, &cfg);
+        return (cfg, None);
+    }
+
+    match std::fs::read_to_string(path) {
+        Ok(content) => match serde_json::from_str::<AppConfig>(&content) {
+            Ok(cfg) => (cfg, None),
+            Err(err) => {
+                let backup = path.with_extension("json.bak");
+                let _ = std::fs::copy(path, &backup);
+                let cfg = default_config();
+                let _ = save_config_to_path(path, &cfg);
+                (
+                    cfg,
+                    Some(format!(
+                        "설정 파일이 손상되어 기본값으로 복구했습니다 ({}). 백업: {}",
+                        err,
+                        backup.display()
+                    )),
+                )
+            }
+        },
+        Err(err) => (
+            default_config(),
+            Some(format!("설정 파일을 읽지 못해 기본값을 사용합니다: {}", err)),
+        ),
+    }
+}
+
+pub fn save_config_to_path(path: &Path, cfg: &AppConfig) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("설정 폴더 생성 실패: {}", e))?;
+    }
+    let json = serde_json::to_string_pretty(cfg)
+        .map_err(|e| format!("설정 직렬화 실패: {}", e))?;
+    std::fs::write(path, json).map_err(|e| format!("설정 저장 실패: {}", e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn temp_path(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "minideck_test_{}_{}",
+            std::process::id(),
+            name
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir.join("config.json")
+    }
+
+    #[test]
+    fn test_default_config_has_starter_preset() {
+        let cfg = default_config();
+        assert!(cfg.tiles.len() >= 6);
+        assert!(cfg
+            .tiles
+            .iter()
+            .any(|t| matches!(t.action, ActionConfig::BrowserMute)));
+        assert!(cfg
+            .tiles
+            .iter()
+            .any(|t| matches!(t.action, ActionConfig::MediaPlayPause)));
+        assert!(cfg
+            .tiles
+            .iter()
+            .any(|t| matches!(t.action, ActionConfig::VolumeDelta { .. })));
+        assert!(cfg
+            .tiles
+            .iter()
+            .any(|t| matches!(t.action, ActionConfig::Screenshot { .. })));
+        assert!(cfg
+            .tiles
+            .iter()
+            .any(|t| matches!(t.action, ActionConfig::OpenScreenshotFolder)));
+        assert!(cfg.browser_processes.iter().any(|p| p == "chrome.exe"));
+        assert!(cfg.browser_processes.iter().any(|p| p == "msedge.exe"));
+    }
+
+    #[test]
+    fn test_save_and_load_roundtrip() {
+        let path = temp_path("roundtrip");
+        let mut cfg = default_config();
+        cfg.columns = 3;
+        cfg.always_on_top = true;
+        save_config_to_path(&path, &cfg).expect("save should succeed");
+        let (loaded, warning) = load_config_from_path(&path);
+        assert!(warning.is_none());
+        assert_eq!(loaded, cfg);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn test_corrupt_json_backs_up_and_returns_defaults() {
+        let path = temp_path("corrupt");
+        fs::write(&path, "{broken json").unwrap();
+        let (loaded, warning) = load_config_from_path(&path);
+        assert!(warning.is_some());
+        let backup = path.with_extension("json.bak");
+        assert!(backup.exists());
+        assert_eq!(loaded, default_config());
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn test_partial_json_fills_defaults() {
+        let parsed: AppConfig = serde_json::from_str(r#"{"columns": 3}"#).unwrap();
+        assert_eq!(parsed.columns, 3);
+        assert_eq!(parsed.volume_step, 5);
+        assert_eq!(parsed.deck_toggle_hotkey, "Ctrl+Shift+D");
+        assert_eq!(parsed.palette_hotkey, "Alt+Space");
+    }
+}
