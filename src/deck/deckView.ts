@@ -69,7 +69,7 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
       const btn = document.createElement("button");
       btn.className = "tile";
       btn.style.background = tile.color || "#232836";
-      btn.title = `${tile.label}${tile.hotkey ? ` (${tile.hotkey})` : ""} · 우클릭으로 편집`;
+      btn.title = `${tile.label} · 우클릭으로 편집`;
 
       let badgeHtml = "";
       if (tile.action.type === "browser_mute") {
@@ -86,7 +86,6 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
         ${badgeHtml}
         <span class="tile-icon">${escapeHtml(tile.icon)}</span>
         <span class="tile-label">${escapeHtml(tile.label)}</span>
-        ${tile.hotkey ? `<span class="tile-hotkey">${escapeHtml(tile.hotkey)}</span>` : ""}
       `;
 
       btn.addEventListener("click", async () => {

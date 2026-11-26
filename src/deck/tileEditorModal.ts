@@ -14,61 +14,6 @@ const ACTION_LABELS: Record<ActionConfig["type"], string> = {
 
 let modalOpen = false;
 
-const MODIFIER_CODES = new Set([
-  "ControlLeft",
-  "ControlRight",
-  "ShiftLeft",
-  "ShiftRight",
-  "AltLeft",
-  "AltRight",
-  "MetaLeft",
-  "MetaRight",
-]);
-
-function codeToShortcutKey(code: string): string | null {
-  if (!code || MODIFIER_CODES.has(code)) return null;
-  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
-  if (/^Digit[0-9]$/.test(code)) return code.slice(5);
-  if (/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) return code;
-  const direct = new Set([
-    "Space",
-    "Equal",
-    "Minus",
-    "BracketLeft",
-    "BracketRight",
-    "Backslash",
-    "Semicolon",
-    "Quote",
-    "Comma",
-    "Period",
-    "Slash",
-    "Backquote",
-    "ArrowUp",
-    "ArrowDown",
-    "ArrowLeft",
-    "ArrowRight",
-    "Home",
-    "End",
-    "PageUp",
-    "PageDown",
-    "Insert",
-    "Tab",
-  ]);
-  return direct.has(code) ? code : null;
-}
-
-function formatRecordedKey(e: KeyboardEvent): string | null {
-  const mainKey = codeToShortcutKey(e.code);
-  if (!mainKey) return null;
-  const parts: string[] = [];
-  if (e.ctrlKey) parts.push("Ctrl");
-  if (e.altKey) parts.push("Alt");
-  if (e.shiftKey) parts.push("Shift");
-  if (e.metaKey) parts.push("Super");
-  parts.push(mainKey);
-  return parts.join("+");
-}
-
 function defaultActionForType(type: ActionConfig["type"]): ActionConfig {
   switch (type) {
     case "browser_mute":
@@ -226,14 +171,6 @@ export async function openTileEditorModal(
           </div>
 
           ${actionFieldsHtml}
-
-          <div class="field">
-            <label>글로벌 단축키 (직접 입력하거나 '키 녹화' 클릭, 예: Ctrl+M)</label>
-            <div class="form-row">
-              <input id="f-hotkey" type="text" value="${escapeAttr(draft.hotkey ?? "")}" placeholder="예: Ctrl+M, Ctrl+Alt+M" />
-              <button type="button" class="btn" id="m-record-hk" style="white-space: nowrap;">🎹 키 녹화</button>
-            </div>
-          </div>
         </div>
 
         <div class="modal-footer">
@@ -264,10 +201,7 @@ export async function openTileEditorModal(
       draft.color =
         (backdrop.querySelector("#f-color") as HTMLInputElement).value ||
         "#232836";
-      const hk = (
-        backdrop.querySelector("#f-hotkey") as HTMLInputElement
-      ).value.trim();
-      draft.hotkey = hk.length > 0 ? hk : null;
+      draft.hotkey = null;
 
       if (draft.action.type === "browser_mute" || draft.action.type === "media_play_pause") {
         const b = (backdrop.querySelector("#f-browser") as HTMLSelectElement).value.trim();
@@ -309,45 +243,6 @@ export async function openTileEditorModal(
       const nextType = (e.target as HTMLSelectElement).value as ActionConfig["type"];
       draft.action = defaultActionForType(nextType);
       render();
-    });
-
-    const hkInput = backdrop.querySelector("#f-hotkey") as HTMLInputElement;
-    const recordBtn = backdrop.querySelector("#m-record-hk") as HTMLButtonElement;
-    let recordingHotkey = false;
-
-    const setRecording = (on: boolean) => {
-      recordingHotkey = on;
-      recordBtn.textContent = on ? "⏹ 입력 대기..." : "🎹 키 녹화";
-      recordBtn.classList.toggle("btn-primary", on);
-      if (on) {
-        hkInput.focus();
-      }
-    };
-
-    recordBtn?.addEventListener("click", () => {
-      setRecording(!recordingHotkey);
-    });
-
-    hkInput?.addEventListener("keydown", (e) => {
-      if (!recordingHotkey) return;
-      e.preventDefault();
-      e.stopPropagation();
-      if (e.key === "Escape") {
-        setRecording(false);
-        return;
-      }
-      if (e.key === "Backspace" || e.key === "Delete") {
-        hkInput.value = "";
-        draft.hotkey = null;
-        setRecording(false);
-        return;
-      }
-      const combo = formatRecordedKey(e);
-      if (combo) {
-        hkInput.value = combo;
-        draft.hotkey = combo;
-        setRecording(false);
-      }
     });
 
     backdrop.querySelector("#m-close")?.addEventListener("click", () => void close());

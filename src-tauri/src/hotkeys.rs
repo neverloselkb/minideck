@@ -1,4 +1,3 @@
-use crate::actions;
 use crate::config::AppConfig;
 use crate::win_focus;
 use crate::AppState;
@@ -73,32 +72,6 @@ pub fn sync_hotkeys(app: &AppHandle, cfg: &AppConfig) -> Vec<String> {
             errors.push(format!(
                 "명령어 팔레트 단축키({}) 등록 실패: {}",
                 palette_hk, err
-            ));
-        }
-    }
-
-    for tile in &cfg.tiles {
-        let Some(hk) = tile.hotkey.as_deref().and_then(normalize_shortcut) else {
-            continue;
-        };
-        let tile_id = tile.id.clone();
-        let label = tile.label.clone();
-        if let Err(err) = gs.on_shortcut(hk.as_str(), move |app_handle, _shortcut, event| {
-            if event.state() == ShortcutState::Pressed {
-                let state = app_handle.state::<AppState>();
-                let cfg_snapshot = match state.config.lock() {
-                    Ok(g) => g.clone(),
-                    Err(_) => return,
-                };
-                if let Some(t) = cfg_snapshot.tiles.iter().find(|t| t.id == tile_id) {
-                    let outcome = actions::execute_action(&t.action, &cfg_snapshot);
-                    let _ = app_handle.emit("action-executed", &outcome);
-                }
-            }
-        }) {
-            errors.push(format!(
-                "타일 '{}' 단축키({}) 등록 실패: {}",
-                label, hk, err
             ));
         }
     }

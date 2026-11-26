@@ -150,7 +150,7 @@ fn default_tiles() -> Vec<Tile> {
             label: "방송 음소거".to_string(),
             icon: "🔇".to_string(),
             color: "#3b2232".to_string(),
-            hotkey: Some("Ctrl+Alt+M".to_string()),
+            hotkey: None,
             action: ActionConfig::BrowserMute {
                 browser: None,
                 site: None,
@@ -161,7 +161,7 @@ fn default_tiles() -> Vec<Tile> {
             label: "재생 / 정지".to_string(),
             icon: "⏯️".to_string(),
             color: "#1e3246".to_string(),
-            hotkey: Some("Ctrl+Alt+P".to_string()),
+            hotkey: None,
             action: ActionConfig::MediaPlayPause {
                 browser: None,
                 site: None,
@@ -188,7 +188,7 @@ fn default_tiles() -> Vec<Tile> {
             label: "스크린샷".to_string(),
             icon: "📸".to_string(),
             color: "#20342f".to_string(),
-            hotkey: Some("Ctrl+Alt+S".to_string()),
+            hotkey: None,
             action: ActionConfig::Screenshot {
                 target: ScreenshotTarget::Primary,
             },
