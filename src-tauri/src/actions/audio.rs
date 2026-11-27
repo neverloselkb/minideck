@@ -7,9 +7,10 @@ use windows::{
     Win32::{
         Foundation::{CloseHandle, RPC_E_CHANGED_MODE},
         Media::Audio::{
-            eCapture, eConsole, eRender, Endpoints::IAudioEndpointVolume, IAudioSessionControl2,
-            IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, ISimpleAudioVolume,
-            MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+            eCapture, eConsole, eRender, AudioSessionStateExpired,
+            Endpoints::IAudioEndpointVolume, IAudioSessionControl2, IAudioSessionManager2,
+            IMMDevice, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator,
+            DEVICE_STATE_ACTIVE,
         },
         System::{
             Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED},
@@ -47,6 +48,19 @@ pub fn decide_next_mute_state(session_mutes: &[bool]) -> Option<bool> {
 pub fn clamp_volume_percent(current: u8, delta: i8) -> u8 {
     let next = (current as i16) + (delta as i16);
     next.clamp(0, 100) as u8
+}
+
+pub fn extract_exe_from_session_id(session_id: &str) -> Option<String> {
+    let lower = session_id.to_ascii_lowercase();
+    let exe_end = lower.find(".exe")? + 4;
+    let prefix = &session_id[..exe_end];
+    let start = prefix.rfind(['\\', '/', '|']).map(|i| i + 1).unwrap_or(0);
+    let name = prefix[start..].trim();
+    if name.is_empty() {
+        None
+    } else {
+        Some(name.to_string())
+    }
 }
 
 pub fn matches_browser_process(process_name: &str, browser_processes: &[String]) -> bool {
@@ -216,13 +230,26 @@ fn find_browser_audio_volumes(
             let Ok(control) = enumerator.GetSession(i) else {
                 continue;
             };
+            if let Ok(state) = control.GetState() {
+                if state == AudioSessionStateExpired {
+                    continue;
+                }
+            }
             let Ok(control2) = control.cast::<IAudioSessionControl2>() else {
                 continue;
             };
-            let Ok(pid) = control2.GetProcessId() else {
-                continue;
-            };
-            let Some(name) = process_basename(pid) else {
+            let name = control2
+                .GetProcessId()
+                .ok()
+                .and_then(process_basename)
+                .or_else(|| {
+                    control2
+                        .GetSessionIdentifier()
+                        .ok()
+                        .and_then(|pw| pw.to_string().ok())
+                        .and_then(|s| extract_exe_from_session_id(&s))
+                });
+            let Some(name) = name else {
                 continue;
             };
             if matches_browser_process(&name, browser_processes) {
@@ -267,16 +294,26 @@ pub fn toggle_browser_mute(browser_processes: &[String]) -> Result<BrowserMuteOu
         });
     };
 
+    let mut affected = 0usize;
+    let mut last_err: Option<String> = None;
     for vol in &volumes {
         unsafe {
-            vol.SetMute(next_muted, &GUID::zeroed())
-                .map_err(|e| format!("브라우저 음소거 변경 실패: {}", e))?;
+            match vol.SetMute(next_muted, &GUID::zeroed()) {
+                Ok(()) => affected += 1,
+                Err(e) => last_err = Some(format!("음소거 변경 실패: {}", e)),
+            }
+        }
+    }
+
+    if affected == 0 {
+        if let Some(err) = last_err {
+            return Err(err);
         }
     }
 
     Ok(BrowserMuteOutcome {
         muted: next_muted,
-        affected_sessions: volumes.len(),
+        affected_sessions: affected,
     })
 }
 
@@ -419,6 +456,16 @@ mod tests {
         assert_eq!(clamp_volume_percent(98, 5), 100);
         assert_eq!(clamp_volume_percent(50, -10), 40);
         assert_eq!(clamp_volume_percent(50, 10), 60);
+    }
+
+    #[test]
+    fn test_extract_exe_from_session_id() {
+        let sid = r"{0.0.0.00000000}.{abc}|\Device\HarddiskVolume3\Users\Me\AppData\Local\Discord\app-1.0\Discord.exe%b{0000}";
+        assert_eq!(
+            extract_exe_from_session_id(sid),
+            Some("Discord.exe".to_string())
+        );
+        assert_eq!(extract_exe_from_session_id("no-exe-here"), None);
     }
 
     #[test]
