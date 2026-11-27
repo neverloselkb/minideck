@@ -22,7 +22,6 @@ const ACTION_GROUPS: ActionOptionGroup[] = [
       { type: "media_next", label: "다음 곡 (Next Track)" },
       { type: "media_prev", label: "이전 곡 (Prev Track)" },
       { type: "mic_mute", label: "마이크 음소거 토글" },
-      { type: "app_mute", label: "특정 앱 전용 음소거 (게임/디스코드 등)" },
       { type: "volume_delta", label: "볼륨 조절 (+/-)" },
       { type: "set_volume", label: "볼륨 프리셋 (지정 %로 설정)" },
       { type: "master_mute", label: "시스템 전체 음소거" },

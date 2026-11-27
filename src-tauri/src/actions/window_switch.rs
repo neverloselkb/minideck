@@ -188,11 +188,23 @@ pub fn switch_to_window(
 }
 
 #[cfg(windows)]
+fn is_own_process_window(hwnd: HWND) -> bool {
+    let mut pid: u32 = 0;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    }
+    pid == std::process::id()
+}
+
+#[cfg(windows)]
 pub fn toggle_pin_active_window() -> Result<bool, String> {
     unsafe {
         let hwnd = GetForegroundWindow();
         if hwnd.0.is_null() {
             return Err("현재 활성화된 창이 없습니다.".to_string());
+        }
+        if is_own_process_window(hwnd) {
+            return Err("MiniDeck 창은 제외됩니다. 다른 프로그램 창을 선택해 주세요.".to_string());
         }
         let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         let is_topmost = (ex_style & (WS_EX_TOPMOST.0 as isize)) != 0;
@@ -240,6 +252,9 @@ pub fn move_active_window_next_monitor() -> Result<(), String> {
         let hwnd = GetForegroundWindow();
         if hwnd.0.is_null() {
             return Err("현재 활성화된 창이 없습니다.".to_string());
+        }
+        if is_own_process_window(hwnd) {
+            return Err("MiniDeck 창은 제외됩니다. 이동할 다른 창을 먼저 선택해 주세요.".to_string());
         }
         let mut monitors: Vec<(HMONITOR, RECT)> = Vec::new();
         let _ = EnumDisplayMonitors(
