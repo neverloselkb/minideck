@@ -9,7 +9,7 @@ use windows::{
         Media::Audio::{
             eCapture, eConsole, eRender, Endpoints::IAudioEndpointVolume, IAudioSessionControl2,
             IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, ISimpleAudioVolume,
-            MMDeviceEnumerator,
+            MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
         },
         System::{
             Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED},
@@ -51,9 +51,12 @@ pub fn clamp_volume_percent(current: u8, delta: i8) -> u8 {
 
 pub fn matches_browser_process(process_name: &str, browser_processes: &[String]) -> bool {
     let target = process_name.trim().to_ascii_lowercase();
-    browser_processes
-        .iter()
-        .any(|p| p.trim().to_ascii_lowercase() == target)
+    let target_stem = target.strip_suffix(".exe").unwrap_or(&target);
+    browser_processes.iter().any(|p| {
+        let cand = p.trim().to_ascii_lowercase();
+        let cand_stem = cand.strip_suffix(".exe").unwrap_or(&cand);
+        cand == target || (!cand_stem.is_empty() && cand_stem == target_stem)
+    })
 }
 
 #[cfg(windows)]
@@ -105,35 +108,65 @@ fn default_render_device() -> Result<IMMDevice, String> {
 }
 
 #[cfg(windows)]
-fn default_capture_device() -> Result<IMMDevice, String> {
+fn active_audio_devices(
+    data_flow: windows::Win32::Media::Audio::EDataFlow,
+) -> Result<Vec<IMMDevice>, String> {
     unsafe {
         let enumerator: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
                 .map_err(|e| format!("오디오 장치 열거기 생성 실패: {}", e))?;
-        enumerator
-            .GetDefaultAudioEndpoint(eCapture, eConsole)
-            .map_err(|e| format!("기본 마이크 장치를 찾을 수 없습니다: {}", e))
+        let collection = enumerator
+            .EnumAudioEndpoints(data_flow, DEVICE_STATE_ACTIVE)
+            .map_err(|e| format!("활성 오디오 장치 목록 조회 실패: {}", e))?;
+        let count = collection
+            .GetCount()
+            .map_err(|e| format!("오디오 장치 개수 조회 실패: {}", e))?;
+        let mut devices = Vec::with_capacity(count as usize);
+        for i in 0..count {
+            if let Ok(dev) = collection.Item(i) {
+                devices.push(dev);
+            }
+        }
+        Ok(devices)
     }
 }
 
 #[cfg(windows)]
 pub fn toggle_mic_mute() -> Result<bool, String> {
     let _com = ComGuard::init()?;
-    let device = default_capture_device()?;
-    unsafe {
-        let endpoint: IAudioEndpointVolume = device
-            .Activate(CLSCTX_ALL, None)
-            .map_err(|e| format!("마이크 볼륨 인터페이스 획득 실패: {}", e))?;
-        let current = endpoint
-            .GetMute()
-            .map_err(|e| format!("마이크 음소거 상태 조회 실패: {}", e))?
-            .as_bool();
-        let next = !current;
-        endpoint
-            .SetMute(next, &GUID::zeroed())
-            .map_err(|e| format!("마이크 음소거 변경 실패: {}", e))?;
-        Ok(next)
+    let devices = active_audio_devices(eCapture)?;
+    if devices.is_empty() {
+        return Err("활성화된 마이크 장치를 찾을 수 없습니다.".to_string());
     }
+
+    let mut endpoints = Vec::new();
+    let mut current_states = Vec::new();
+    for dev in &devices {
+        unsafe {
+            if let Ok(ep) = dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
+                let muted = ep.GetMute().map(|b| b.as_bool()).unwrap_or(false);
+                endpoints.push(ep);
+                current_states.push(muted);
+            }
+        }
+    }
+
+    let Some(next_muted) = decide_next_mute_state(&current_states) else {
+        return Err("제어 가능한 마이크 장치를 찾을 수 없습니다.".to_string());
+    };
+
+    let mut updated = 0usize;
+    for ep in &endpoints {
+        unsafe {
+            if ep.SetMute(next_muted, &GUID::zeroed()).is_ok() {
+                updated += 1;
+            }
+        }
+    }
+    if updated == 0 {
+        return Err("마이크 음소거 변경에 실패했습니다.".to_string());
+    }
+    Ok(next_muted)
 }
 
 #[cfg(windows)]
@@ -203,10 +236,23 @@ fn find_browser_audio_volumes(
 }
 
 #[cfg(windows)]
+fn find_audio_volumes_all_render_devices(
+    browser_processes: &[String],
+) -> Result<Vec<ISimpleAudioVolume>, String> {
+    let devices = active_audio_devices(eRender)?;
+    let mut all_matches = Vec::new();
+    for dev in &devices {
+        if let Ok(mut vols) = find_browser_audio_volumes(dev, browser_processes) {
+            all_matches.append(&mut vols);
+        }
+    }
+    Ok(all_matches)
+}
+
+#[cfg(windows)]
 pub fn toggle_browser_mute(browser_processes: &[String]) -> Result<BrowserMuteOutcome, String> {
     let _com = ComGuard::init()?;
-    let device = default_render_device()?;
-    let volumes = find_browser_audio_volumes(&device, browser_processes)?;
+    let volumes = find_audio_volumes_all_render_devices(browser_processes)?;
 
     let mut current_states = Vec::with_capacity(volumes.len());
     for vol in &volumes {
@@ -309,7 +355,7 @@ pub fn get_audio_status(browser_processes: &[String]) -> Result<AudioStatus, Str
             .map_err(|e| format!("음소거 상태 조회 실패: {}", e))?
             .as_bool();
 
-        let volumes = find_browser_audio_volumes(&device, browser_processes)?;
+        let volumes = find_audio_volumes_all_render_devices(browser_processes)?;
         let active_browser_sessions = volumes.len();
         let browser_muted = if volumes.is_empty() {
             None
@@ -320,11 +366,21 @@ pub fn get_audio_status(browser_processes: &[String]) -> Result<AudioStatus, Str
             Some(all_muted)
         };
 
-        let mic_muted = default_capture_device()
-            .ok()
-            .and_then(|mic| mic.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok())
-            .and_then(|ep| ep.GetMute().ok())
-            .map(|b| b.as_bool());
+        let mic_devices = active_audio_devices(eCapture).unwrap_or_default();
+        let mic_states: Vec<bool> = mic_devices
+            .iter()
+            .filter_map(|dev| {
+                dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None)
+                    .ok()
+                    .and_then(|ep| ep.GetMute().ok())
+                    .map(|b| b.as_bool())
+            })
+            .collect();
+        let mic_muted = if mic_states.is_empty() {
+            None
+        } else {
+            Some(mic_states.iter().all(|&m| m))
+        };
 
         Ok(AudioStatus {
             master_volume_percent,
@@ -370,6 +426,7 @@ mod tests {
         let browsers = vec!["chrome.exe".to_string(), "msedge.exe".to_string()];
         assert!(matches_browser_process("Chrome.EXE", &browsers));
         assert!(matches_browser_process("msedge.exe", &browsers));
+        assert!(matches_browser_process("Discord.exe", &["discord".to_string()]));
         assert!(!matches_browser_process("game.exe", &browsers));
     }
 }
