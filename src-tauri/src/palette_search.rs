@@ -160,6 +160,30 @@ pub fn search_palette(
             "🔈",
             ActionConfig::MasterMute,
         ),
+        (
+            "builtin-mic-mute",
+            "마이크 음소거 토글",
+            "mic mute 마이크 음소거",
+            "기본 마이크 입력 음소거/해제",
+            "🎙️",
+            ActionConfig::MicMute,
+        ),
+        (
+            "builtin-move-monitor",
+            "현재 창 다음 모니터로 이동",
+            "monitor move swap 모니터 이동",
+            "활성 창을 다른 모니터로 이동",
+            "🖥️",
+            ActionConfig::MoveWindowNextMonitor,
+        ),
+        (
+            "builtin-pin-window",
+            "현재 창 항상 위 고정 토글",
+            "pin topmost always on top 항상 위 고정",
+            "활성 창을 맨 위에 고정/해제",
+            "📌",
+            ActionConfig::PinActiveWindow,
+        ),
     ];
 
     for (id, title, keywords, subtitle, icon, action) in builtins {

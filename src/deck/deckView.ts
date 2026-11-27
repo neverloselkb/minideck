@@ -80,6 +80,12 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
         } else {
           badgeHtml = `<span class="tile-badge idle">대기</span>`;
         }
+      } else if (tile.action.type === "mic_mute") {
+        if (audioStatus?.mic_muted === true) {
+          badgeHtml = `<span class="tile-badge muted">MUTE</span>`;
+        } else if (audioStatus?.mic_muted === false) {
+          badgeHtml = `<span class="tile-badge">ON</span>`;
+        }
       }
 
       btn.innerHTML = `

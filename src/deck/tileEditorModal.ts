@@ -1,16 +1,70 @@
 import { api } from "../api";
-import type { ActionConfig, AppConfig, ScreenshotTarget, Tile } from "../types";
+import type {
+  ActionConfig,
+  AppConfig,
+  CommandShell,
+  ScreenshotTarget,
+  SystemPowerAction,
+  Tile,
+} from "../types";
 
-const ACTION_LABELS: Record<ActionConfig["type"], string> = {
-  browser_mute: "치지직/유튜브 음소거 토글 (브라우저)",
-  media_play_pause: "미디어 재생 / 일시정지",
-  volume_delta: "볼륨 조절 (+/-)",
-  master_mute: "시스템 전체 음소거",
-  launch: "게임 / 프로그램 실행",
-  screenshot: "스크린샷 촬영",
-  open_screenshot_folder: "스크린샷 폴더 열기",
-  switch_window: "특정 프로그램으로 화면 전환",
-};
+interface ActionOptionGroup {
+  group: string;
+  items: { type: ActionConfig["type"]; label: string }[];
+}
+
+const ACTION_GROUPS: ActionOptionGroup[] = [
+  {
+    group: "🎵 오디오 · 미디어",
+    items: [
+      { type: "browser_mute", label: "치지직/유튜브 음소거 토글 (브라우저)" },
+      { type: "media_play_pause", label: "미디어 재생 / 일시정지" },
+      { type: "media_next", label: "다음 곡 (Next Track)" },
+      { type: "media_prev", label: "이전 곡 (Prev Track)" },
+      { type: "mic_mute", label: "마이크 음소거 토글" },
+      { type: "app_mute", label: "특정 앱 전용 음소거 (게임/디스코드 등)" },
+      { type: "volume_delta", label: "볼륨 조절 (+/-)" },
+      { type: "set_volume", label: "볼륨 프리셋 (지정 %로 설정)" },
+      { type: "master_mute", label: "시스템 전체 음소거" },
+    ],
+  },
+  {
+    group: "⌨️ 키보드 · 텍스트",
+    items: [
+      { type: "send_hotkey", label: "단축키 전송 (활성 창에 키 입력)" },
+      { type: "paste_text", label: "텍스트 자동 입력 (스니펫 붙여넣기)" },
+    ],
+  },
+  {
+    group: "🚀 앱 · 웹 · 스크립트",
+    items: [
+      { type: "launch", label: "게임 / 프로그램 실행" },
+      { type: "open_url", label: "웹사이트 열기 (URL)" },
+      { type: "close_app", label: "특정 프로그램 닫기" },
+      { type: "run_command", label: "명령어 / 스크립트 실행 (CMD/PS)" },
+    ],
+  },
+  {
+    group: "🪟 창 · 듀얼 모니터",
+    items: [
+      { type: "switch_window", label: "특정 프로그램으로 화면 전환" },
+      { type: "move_window_next_monitor", label: "현재 창 다음 모니터로 이동" },
+      { type: "pin_active_window", label: "현재 창 항상 위 고정 토글" },
+    ],
+  },
+  {
+    group: "📸 스크린샷 · 시스템",
+    items: [
+      { type: "screenshot", label: "스크린샷 촬영" },
+      { type: "open_screenshot_folder", label: "스크린샷 폴더 열기" },
+      { type: "system_power", label: "시스템 제어 (잠금 / 모니터 끄기 / 절전)" },
+    ],
+  },
+  {
+    group: "⚡ 매크로",
+    items: [{ type: "multi_action", label: "멀티 액션 (여러 동작 연속 실행)" }],
+  },
+];
 
 let modalOpen = false;
 
@@ -20,18 +74,281 @@ function defaultActionForType(type: ActionConfig["type"]): ActionConfig {
       return { type: "browser_mute", browser: null, site: null };
     case "media_play_pause":
       return { type: "media_play_pause", browser: null, site: null };
+    case "media_next":
+      return { type: "media_next" };
+    case "media_prev":
+      return { type: "media_prev" };
     case "volume_delta":
       return { type: "volume_delta", delta: 5 };
+    case "set_volume":
+      return { type: "set_volume", percent: 50 };
     case "master_mute":
       return { type: "master_mute" };
+    case "mic_mute":
+      return { type: "mic_mute" };
+    case "app_mute":
+      return { type: "app_mute", process_name: "Discord.exe" };
+    case "send_hotkey":
+      return { type: "send_hotkey", keys: "Ctrl+Shift+M" };
+    case "paste_text":
+      return { type: "paste_text", text: "", press_enter: false };
     case "launch":
       return { type: "launch", target: "", args: null };
+    case "open_url":
+      return { type: "open_url", url: "https://chzzk.naver.com", browser: null };
+    case "close_app":
+      return { type: "close_app", process_name: "", force: false };
+    case "run_command":
+      return { type: "run_command", command: "", shell: "cmd" };
     case "screenshot":
       return { type: "screenshot", target: "primary" };
     case "open_screenshot_folder":
       return { type: "open_screenshot_folder" };
     case "switch_window":
       return { type: "switch_window", process_name: "", title_contains: "" };
+    case "move_window_next_monitor":
+      return { type: "move_window_next_monitor" };
+    case "pin_active_window":
+      return { type: "pin_active_window" };
+    case "system_power":
+      return { type: "system_power", action: "lock" };
+    case "multi_action":
+      return {
+        type: "multi_action",
+        steps: [
+          { action: { type: "browser_mute", browser: null, site: null }, delay_ms: 0 },
+        ],
+      };
+  }
+}
+
+function buildActionOptionsHtml(
+  selected: ActionConfig["type"],
+  excludeMulti = false
+): string {
+  return ACTION_GROUPS.filter((g) => !(excludeMulti && g.group.includes("매크로")))
+    .map((g) => {
+      const opts = g.items
+        .map(
+          (item) =>
+            `<option value="${item.type}" ${selected === item.type ? "selected" : ""}>${item.label}</option>`
+        )
+        .join("");
+      return `<optgroup label="${g.group}">${opts}</optgroup>`;
+    })
+    .join("");
+}
+
+function renderActionFieldsHtml(action: ActionConfig, prefix: string): string {
+  const browserSelect = (id: string, cur: string) => `
+    <select id="${id}">
+      <option value="" ${cur === "" ? "selected" : ""}>전체 / 기본 브라우저</option>
+      <option value="chrome" ${cur === "chrome" ? "selected" : ""}>Chrome</option>
+      <option value="edge" ${cur === "edge" ? "selected" : ""}>Edge</option>
+      <option value="whale" ${cur === "whale" ? "selected" : ""}>Whale</option>
+      <option value="brave" ${cur === "brave" ? "selected" : ""}>Brave</option>
+      <option value="opera" ${cur === "opera" ? "selected" : ""}>Opera</option>
+      <option value="firefox" ${cur === "firefox" ? "selected" : ""}>Firefox</option>
+    </select>`;
+
+  switch (action.type) {
+    case "browser_mute":
+    case "media_play_pause":
+      return `
+        <div class="form-row">
+          <div class="field">
+            <label>대상 브라우저 (선택)</label>
+            ${browserSelect(`${prefix}browser`, action.browser ?? "")}
+          </div>
+          <div class="field">
+            <label>대상 사이트 (선택)</label>
+            <input id="${prefix}site" type="text" list="site-presets" value="${escapeAttr(action.site ?? "")}" placeholder="youtube.com / chzzk.naver.com" />
+            <datalist id="site-presets">
+              <option value="youtube.com">YouTube</option>
+              <option value="chzzk.naver.com">치지직 (Chzzk)</option>
+              <option value="twitch.tv">Twitch</option>
+            </datalist>
+          </div>
+        </div>`;
+    case "volume_delta":
+      return `
+        <div class="field">
+          <label>볼륨 변화량 (예: -5 또는 5)</label>
+          <input id="${prefix}delta" type="number" min="-50" max="50" value="${action.delta}" />
+        </div>`;
+    case "set_volume":
+      return `
+        <div class="field">
+          <label>목표 볼륨 (0 ~ 100%)</label>
+          <input id="${prefix}percent" type="number" min="0" max="100" value="${action.percent}" />
+        </div>`;
+    case "app_mute":
+      return `
+        <div class="field">
+          <label>음소거할 프로그램 프로세스명</label>
+          <input id="${prefix}app-proc" type="text" value="${escapeAttr(action.process_name)}" placeholder="예: Discord.exe, Spotify.exe, game.exe" />
+        </div>`;
+    case "send_hotkey":
+      return `
+        <div class="field">
+          <label>전송할 단축키 조합 (현재 활성 창에 입력됨)</label>
+          <input id="${prefix}keys" type="text" value="${escapeAttr(action.keys)}" placeholder="예: Ctrl+Shift+M, Alt+F9, Win+D, F13" />
+        </div>`;
+    case "paste_text":
+      return `
+        <div class="field">
+          <label>자동 입력할 텍스트</label>
+          <textarea id="${prefix}text" rows="2" placeholder="자주 쓰는 문구, 인사말, 명령어 등">${escapeHtml(action.text)}</textarea>
+        </div>
+        <label class="checkbox-row">
+          <input id="${prefix}enter" type="checkbox" ${action.press_enter ? "checked" : ""} />
+          입력 후 Enter 키 자동 누르기
+        </label>`;
+    case "launch":
+      return `
+        <div class="field">
+          <label>실행 경로 또는 URI (예: notepad.exe, steam://rungameid/...)</label>
+          <input id="${prefix}target" type="text" value="${escapeAttr(action.target)}" placeholder="C:\\Program Files\\...\\game.exe" />
+        </div>
+        <div class="field">
+          <label>실행 인자 (선택)</label>
+          <input id="${prefix}args" type="text" value="${escapeAttr(action.args ?? "")}" placeholder="옵션 인자" />
+        </div>`;
+    case "open_url":
+      return `
+        <div class="field">
+          <label>열 웹사이트 주소 (URL)</label>
+          <input id="${prefix}url" type="text" value="${escapeAttr(action.url)}" placeholder="https://chzzk.naver.com" />
+        </div>
+        <div class="field">
+          <label>열 브라우저 (선택)</label>
+          ${browserSelect(`${prefix}url-browser`, action.browser ?? "")}
+        </div>`;
+    case "close_app":
+      return `
+        <div class="field">
+          <label>종료할 프로그램 프로세스명</label>
+          <input id="${prefix}close-proc" type="text" value="${escapeAttr(action.process_name)}" placeholder="예: notepad.exe, Discord.exe" />
+        </div>
+        <label class="checkbox-row">
+          <input id="${prefix}force" type="checkbox" ${action.force ? "checked" : ""} />
+          응답 없을 때 강제 종료 (Terminate)
+        </label>`;
+    case "run_command":
+      return `
+        <div class="field">
+          <label>실행 쉘</label>
+          <select id="${prefix}shell">
+            <option value="cmd" ${action.shell === "cmd" ? "selected" : ""}>CMD (명령 프롬프트)</option>
+            <option value="power_shell" ${action.shell === "power_shell" ? "selected" : ""}>PowerShell</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>명령어 또는 스크립트 경로</label>
+          <input id="${prefix}cmd" type="text" value="${escapeAttr(action.command)}" placeholder="예: C:\\scripts\\clean.bat" />
+        </div>`;
+    case "screenshot":
+      return `
+        <div class="field">
+          <label>캡처 대상 모니터</label>
+          <select id="${prefix}ss-target">
+            <option value="primary" ${action.target === "primary" ? "selected" : ""}>주 모니터</option>
+            <option value="active" ${action.target === "active" ? "selected" : ""}>현재 활성 모니터</option>
+            <option value="all" ${action.target === "all" ? "selected" : ""}>전체 모니터</option>
+          </select>
+        </div>`;
+    case "switch_window":
+      return `
+        <div class="form-row">
+          <div class="field">
+            <label>프로세스명 (선택)</label>
+            <input id="${prefix}proc" type="text" value="${escapeAttr(action.process_name ?? "")}" placeholder="Discord.exe" />
+          </div>
+          <div class="field">
+            <label>창 제목 포함 단어 (선택)</label>
+            <input id="${prefix}title" type="text" value="${escapeAttr(action.title_contains ?? "")}" placeholder="치지직" />
+          </div>
+        </div>`;
+    case "system_power":
+      return `
+        <div class="field">
+          <label>시스템 동작</label>
+          <select id="${prefix}power">
+            <option value="lock" ${action.action === "lock" ? "selected" : ""}>🔒 PC 잠금 (Win+L)</option>
+            <option value="monitor_off" ${action.action === "monitor_off" ? "selected" : ""}>🖥️ 모니터 끄기</option>
+            <option value="sleep" ${action.action === "sleep" ? "selected" : ""}>🌙 PC 절전 모드</option>
+          </select>
+        </div>`;
+    default:
+      return "";
+  }
+}
+
+function readActionFieldsFromDom(
+  root: HTMLElement,
+  action: ActionConfig,
+  prefix: string
+): void {
+  const val = (id: string) =>
+    (root.querySelector(`#${prefix}${id}`) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null)
+      ?.value ?? "";
+  const checked = (id: string) =>
+    Boolean((root.querySelector(`#${prefix}${id}`) as HTMLInputElement | null)?.checked);
+
+  switch (action.type) {
+    case "browser_mute":
+    case "media_play_pause":
+      action.browser = val("browser").trim() || null;
+      action.site = val("site").trim() || null;
+      break;
+    case "volume_delta": {
+      const n = parseInt(val("delta"), 10);
+      action.delta = Number.isNaN(n) ? 5 : Math.max(-50, Math.min(50, n));
+      break;
+    }
+    case "set_volume": {
+      const n = parseInt(val("percent"), 10);
+      action.percent = Number.isNaN(n) ? 50 : Math.max(0, Math.min(100, n));
+      break;
+    }
+    case "app_mute":
+      action.process_name = val("app-proc").trim();
+      break;
+    case "send_hotkey":
+      action.keys = val("keys").trim();
+      break;
+    case "paste_text":
+      action.text = val("text");
+      action.press_enter = checked("enter");
+      break;
+    case "launch":
+      action.target = val("target").trim();
+      action.args = val("args").trim() || null;
+      break;
+    case "open_url":
+      action.url = val("url").trim();
+      action.browser = val("url-browser").trim() || null;
+      break;
+    case "close_app":
+      action.process_name = val("close-proc").trim();
+      action.force = checked("force");
+      break;
+    case "run_command":
+      action.command = val("cmd").trim();
+      action.shell = (val("shell") as CommandShell) || "cmd";
+      break;
+    case "screenshot":
+      action.target = (val("ss-target") as ScreenshotTarget) || "primary";
+      break;
+    case "switch_window":
+      action.process_name = val("proc").trim() || null;
+      action.title_contains = val("title").trim() || null;
+      break;
+    case "system_power":
+      action.action = (val("power") as SystemPowerAction) || "lock";
+      break;
+    default:
+      break;
   }
 }
 
@@ -67,81 +384,38 @@ export async function openTileEditorModal(
   };
 
   const render = () => {
-    const actionFieldsHtml = (() => {
-      switch (draft.action.type) {
-        case "browser_mute":
-        case "media_play_pause": {
-          const curBrowser = draft.action.browser ?? "";
-          const curSite = draft.action.site ?? "";
-          return `
-            <div class="field">
-              <label>대상 브라우저 (선택 — 비우면 연결된 브라우저 전체)</label>
-              <select id="f-browser">
-                <option value="" ${curBrowser === "" ? "selected" : ""}>전체 (자동)</option>
-                <option value="chrome" ${curBrowser === "chrome" ? "selected" : ""}>Chrome</option>
-                <option value="edge" ${curBrowser === "edge" ? "selected" : ""}>Edge</option>
-                <option value="whale" ${curBrowser === "whale" ? "selected" : ""}>Whale</option>
-                <option value="brave" ${curBrowser === "brave" ? "selected" : ""}>Brave</option>
-                <option value="opera" ${curBrowser === "opera" ? "selected" : ""}>Opera</option>
-              </select>
-            </div>
-            <div class="field">
-              <label>대상 사이트 (선택 — 비활성 탭도 개별 제어)</label>
-              <input id="f-site" type="text" list="site-presets" value="${escapeAttr(curSite)}" placeholder="예: youtube.com, chzzk.naver.com (비우면 활성 미디어 탭)" />
-              <datalist id="site-presets">
-                <option value="youtube.com">YouTube</option>
-                <option value="chzzk.naver.com">치지직 (Chzzk)</option>
-                <option value="twitch.tv">Twitch</option>
-              </datalist>
-            </div>`;
-        }
-        case "volume_delta":
-          return `
-            <div class="field">
-              <label>볼륨 변화량 (예: -5 또는 5)</label>
-              <input id="f-delta" type="number" min="-50" max="50" value="${draft.action.delta}" />
-            </div>`;
-        case "launch":
-          return `
-            <div class="field">
-              <label>실행 경로 또는 URI (예: notepad.exe, steam://rungameid/...)</label>
-              <input id="f-target" type="text" value="${escapeAttr(draft.action.target)}" placeholder="C:\\Program Files\\...\\game.exe" />
-            </div>
-            <div class="field">
-              <label>실행 인자 (선택)</label>
-              <input id="f-args" type="text" value="${escapeAttr(draft.action.args ?? "")}" placeholder="옵션 인자" />
-            </div>`;
-        case "screenshot":
-          return `
-            <div class="field">
-              <label>캡처 대상 모니터</label>
-              <select id="f-ss-target">
-                <option value="primary" ${draft.action.target === "primary" ? "selected" : ""}>주 모니터</option>
-                <option value="active" ${draft.action.target === "active" ? "selected" : ""}>현재 활성 모니터</option>
-                <option value="all" ${draft.action.target === "all" ? "selected" : ""}>전체 모니터</option>
-              </select>
-            </div>`;
-        case "switch_window":
-          return `
-            <div class="field">
-              <label>프로세스명 (예: Discord.exe, chrome.exe)</label>
-              <input id="f-proc" type="text" value="${escapeAttr(draft.action.process_name ?? "")}" placeholder="Discord.exe" />
-            </div>
-            <div class="field">
-              <label>창 제목 포함 단어 (선택, 예: 치지직)</label>
-              <input id="f-title" type="text" value="${escapeAttr(draft.action.title_contains ?? "")}" placeholder="치지직" />
-            </div>`;
-        default:
-          return "";
-      }
-    })();
-
-    const actionOptions = (Object.keys(ACTION_LABELS) as ActionConfig["type"][])
-      .map(
-        (key) =>
-          `<option value="${key}" ${draft.action.type === key ? "selected" : ""}>${ACTION_LABELS[key]}</option>`
-      )
-      .join("");
+    const multiStepsHtml =
+      draft.action.type === "multi_action"
+        ? `
+        <div class="field">
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <label>연속 실행 단계 (${draft.action.steps.length}개)</label>
+            <button type="button" class="btn" id="m-add-step" style="padding:3px 8px;font-size:11px;">+ 단계 추가</button>
+          </div>
+          <div class="multi-steps">
+            ${draft.action.steps
+              .map(
+                (step, idx) => `
+              <div class="multi-step-card">
+                <div class="multi-step-head">
+                  <span class="multi-step-idx">#${idx + 1}</span>
+                  <select class="step-type" data-step="${idx}" style="flex:1;padding:4px 6px;font-size:11.5px;">
+                    ${buildActionOptionsHtml(step.action.type, true)}
+                  </select>
+                  ${
+                    idx > 0
+                      ? `<input class="step-delay" data-step="${idx}" type="number" min="0" max="10000" step="100" value="${step.delay_ms}" title="이전 단계 후 대기(ms)" style="width:66px;padding:4px 6px;font-size:11px;" />`
+                      : ""
+                  }
+                  <button type="button" class="icon-btn step-del" data-step="${idx}" title="단계 삭제">✕</button>
+                </div>
+                ${renderActionFieldsHtml(step.action, `s${idx}-`)}
+              </div>`
+              )
+              .join("")}
+          </div>
+        </div>`
+        : renderActionFieldsHtml(draft.action, "f-");
 
     backdrop.innerHTML = `
       <div class="modal-card">
@@ -167,10 +441,10 @@ export async function openTileEditorModal(
 
           <div class="field">
             <label>동작 종류</label>
-            <select id="f-action-type">${actionOptions}</select>
+            <select id="f-action-type">${buildActionOptionsHtml(draft.action.type)}</select>
           </div>
 
-          ${actionFieldsHtml}
+          ${multiStepsHtml}
         </div>
 
         <div class="modal-footer">
@@ -203,38 +477,19 @@ export async function openTileEditorModal(
         "#232836";
       draft.hotkey = null;
 
-      if (draft.action.type === "browser_mute" || draft.action.type === "media_play_pause") {
-        const b = (backdrop.querySelector("#f-browser") as HTMLSelectElement).value.trim();
-        const s = (backdrop.querySelector("#f-site") as HTMLInputElement).value.trim();
-        draft.action.browser = b || null;
-        draft.action.site = s || null;
-      } else if (draft.action.type === "volume_delta") {
-        const val = parseInt(
-          (backdrop.querySelector("#f-delta") as HTMLInputElement).value,
-          10
-        );
-        draft.action.delta = Number.isNaN(val) ? 5 : Math.max(-50, Math.min(50, val));
-      } else if (draft.action.type === "launch") {
-        draft.action.target = (
-          backdrop.querySelector("#f-target") as HTMLInputElement
-        ).value.trim();
-        const args = (
-          backdrop.querySelector("#f-args") as HTMLInputElement
-        ).value.trim();
-        draft.action.args = args || null;
-      } else if (draft.action.type === "screenshot") {
-        draft.action.target = (
-          backdrop.querySelector("#f-ss-target") as HTMLSelectElement
-        ).value as ScreenshotTarget;
-      } else if (draft.action.type === "switch_window") {
-        const proc = (
-          backdrop.querySelector("#f-proc") as HTMLInputElement
-        ).value.trim();
-        const title = (
-          backdrop.querySelector("#f-title") as HTMLInputElement
-        ).value.trim();
-        draft.action.process_name = proc || null;
-        draft.action.title_contains = title || null;
+      if (draft.action.type === "multi_action") {
+        draft.action.steps.forEach((step, idx) => {
+          readActionFieldsFromDom(backdrop, step.action, `s${idx}-`);
+          const delayEl = backdrop.querySelector(
+            `.step-delay[data-step="${idx}"]`
+          ) as HTMLInputElement | null;
+          if (delayEl) {
+            const d = parseInt(delayEl.value, 10);
+            step.delay_ms = Number.isNaN(d) ? 0 : Math.max(0, Math.min(10000, d));
+          }
+        });
+      } else {
+        readActionFieldsFromDom(backdrop, draft.action, "f-");
       }
     };
 
@@ -244,6 +499,43 @@ export async function openTileEditorModal(
       draft.action = defaultActionForType(nextType);
       render();
     });
+
+    if (draft.action.type === "multi_action") {
+      backdrop.querySelector("#m-add-step")?.addEventListener("click", () => {
+        syncCommonFields();
+        if (draft.action.type === "multi_action") {
+          draft.action.steps.push({
+            action: { type: "set_volume", percent: 50 },
+            delay_ms: 200,
+          });
+          render();
+        }
+      });
+
+      backdrop.querySelectorAll<HTMLSelectElement>(".step-type").forEach((sel) => {
+        sel.addEventListener("change", () => {
+          syncCommonFields();
+          const idx = parseInt(sel.dataset.step ?? "0", 10);
+          if (draft.action.type === "multi_action" && draft.action.steps[idx]) {
+            draft.action.steps[idx].action = defaultActionForType(
+              sel.value as ActionConfig["type"]
+            );
+            render();
+          }
+        });
+      });
+
+      backdrop.querySelectorAll<HTMLButtonElement>(".step-del").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          syncCommonFields();
+          const idx = parseInt(btn.dataset.step ?? "0", 10);
+          if (draft.action.type === "multi_action") {
+            draft.action.steps.splice(idx, 1);
+            render();
+          }
+        });
+      });
+    }
 
     backdrop.querySelector("#m-close")?.addEventListener("click", () => void close());
     backdrop.querySelector("#m-cancel")?.addEventListener("click", () => void close());
@@ -339,11 +631,11 @@ export async function openSettingsModal(
           </div>
         </div>
         <div class="field">
-          <label>덱 보이기/숨기기 단축키</label>
+          <label>덱 보이기/숨기기 단축키 (비우면 미사용)</label>
           <input id="s-deck-hk" type="text" value="${escapeAttr(config.deck_toggle_hotkey)}" />
         </div>
         <div class="field">
-          <label>퀵 명령어 팔레트 단축키</label>
+          <label>퀵 명령어 팔레트 단축키 (비우면 미사용)</label>
           <input id="s-pal-hk" type="text" value="${escapeAttr(config.palette_hotkey)}" />
         </div>
         <div class="field">
@@ -406,6 +698,13 @@ function escapeAttr(val: string): string {
   return val
     .replaceAll("&", "&amp;")
     .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+function escapeHtml(val: string): string {
+  return val
+    .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
 }

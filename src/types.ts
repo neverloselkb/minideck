@@ -1,18 +1,39 @@
 export type ScreenshotTarget = "primary" | "active" | "all";
+export type CommandShell = "cmd" | "power_shell";
+export type SystemPowerAction = "lock" | "monitor_off" | "sleep";
+
+export interface MultiActionStep {
+  action: ActionConfig;
+  delay_ms: number;
+}
 
 export type ActionConfig =
   | { type: "browser_mute"; browser?: string | null; site?: string | null }
   | { type: "media_play_pause"; browser?: string | null; site?: string | null }
+  | { type: "media_next" }
+  | { type: "media_prev" }
   | { type: "volume_delta"; delta: number }
+  | { type: "set_volume"; percent: number }
   | { type: "master_mute" }
+  | { type: "mic_mute" }
+  | { type: "app_mute"; process_name: string }
+  | { type: "send_hotkey"; keys: string }
+  | { type: "paste_text"; text: string; press_enter: boolean }
   | { type: "launch"; target: string; args?: string | null }
+  | { type: "open_url"; url: string; browser?: string | null }
+  | { type: "close_app"; process_name: string; force: boolean }
+  | { type: "run_command"; command: string; shell: CommandShell }
   | { type: "screenshot"; target: ScreenshotTarget }
   | { type: "open_screenshot_folder" }
   | {
       type: "switch_window";
       process_name?: string | null;
       title_contains?: string | null;
-    };
+    }
+  | { type: "move_window_next_monitor" }
+  | { type: "pin_active_window" }
+  | { type: "system_power"; action: SystemPowerAction }
+  | { type: "multi_action"; steps: MultiActionStep[] };
 
 export interface Tile {
   id: string;
@@ -41,6 +62,7 @@ export interface AudioStatus {
   master_muted: boolean;
   browser_muted: boolean | null;
   active_browser_sessions: number;
+  mic_muted: boolean | null;
 }
 
 export interface ActionOutcome {

@@ -5,15 +5,21 @@ use std::path::Path;
 use windows::{
     core::PWSTR,
     Win32::{
-        Foundation::{BOOL, CloseHandle, HWND, LPARAM},
+        Foundation::{BOOL, CloseHandle, HWND, LPARAM, RECT},
+        Graphics::Gdi::{
+            EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR, MONITORINFO,
+            MONITOR_DEFAULTTONEAREST,
+        },
         System::Threading::{
             AttachThreadInput, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW,
             PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
         },
         UI::WindowsAndMessaging::{
-            BringWindowToTop, EnumWindows, GetForegroundWindow, GetWindowTextLengthW,
-            GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-            SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+            BringWindowToTop, EnumWindows, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect,
+            GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+            IsWindowVisible, IsZoomed, SetForegroundWindow, SetWindowPos, ShowWindow, GWL_EXSTYLE,
+            HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+            SW_MAXIMIZE, SW_RESTORE, SW_SHOW, WS_EX_TOPMOST,
         },
     },
 };
@@ -179,6 +185,117 @@ pub fn switch_to_window(
     };
     focus_hwnd(found.hwnd)?;
     Ok(found.title.clone())
+}
+
+#[cfg(windows)]
+pub fn toggle_pin_active_window() -> Result<bool, String> {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.0.is_null() {
+            return Err("현재 활성화된 창이 없습니다.".to_string());
+        }
+        let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let is_topmost = (ex_style & (WS_EX_TOPMOST.0 as isize)) != 0;
+        let next_topmost = !is_topmost;
+        let insert_after = if next_topmost {
+            HWND_TOPMOST
+        } else {
+            HWND_NOTOPMOST
+        };
+        SetWindowPos(
+            hwnd,
+            insert_after,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        )
+        .map_err(|e| format!("창 고정 토글 실패: {}", e))?;
+        Ok(next_topmost)
+    }
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn enum_monitors_proc(
+    hmon: HMONITOR,
+    _hdc: HDC,
+    _rect: *mut RECT,
+    lparam: LPARAM,
+) -> BOOL {
+    let list = &mut *(lparam.0 as *mut Vec<(HMONITOR, RECT)>);
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if GetMonitorInfoW(hmon, &mut info).as_bool() {
+        list.push((hmon, info.rcWork));
+    }
+    BOOL(1)
+}
+
+#[cfg(windows)]
+pub fn move_active_window_next_monitor() -> Result<(), String> {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.0.is_null() {
+            return Err("현재 활성화된 창이 없습니다.".to_string());
+        }
+        let mut monitors: Vec<(HMONITOR, RECT)> = Vec::new();
+        let _ = EnumDisplayMonitors(
+            None,
+            None,
+            Some(enum_monitors_proc),
+            LPARAM(&mut monitors as *mut Vec<(HMONITOR, RECT)> as isize),
+        );
+        if monitors.len() < 2 {
+            return Err("연결된 모니터가 1대뿐입니다.".to_string());
+        }
+
+        let current_mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let cur_idx = monitors
+            .iter()
+            .position(|(m, _)| *m == current_mon)
+            .unwrap_or(0);
+        let (_, cur_work) = monitors[cur_idx];
+        let (_, next_work) = monitors[(cur_idx + 1) % monitors.len()];
+
+        let was_maximized = IsZoomed(hwnd).as_bool();
+        if was_maximized {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+
+        let mut win_rect = RECT::default();
+        GetWindowRect(hwnd, &mut win_rect)
+            .map_err(|e| format!("창 위치 조회 실패: {}", e))?;
+        let win_w = (win_rect.right - win_rect.left).max(200);
+        let win_h = (win_rect.bottom - win_rect.top).max(150);
+        let rel_x = (win_rect.left - cur_work.left).max(0);
+        let rel_y = (win_rect.top - cur_work.top).max(0);
+
+        let next_w = (next_work.right - next_work.left).max(200);
+        let next_h = (next_work.bottom - next_work.top).max(150);
+        let target_w = win_w.min(next_w);
+        let target_h = win_h.min(next_h);
+        let target_x = next_work.left + rel_x.min((next_w - target_w).max(0));
+        let target_y = next_work.top + rel_y.min((next_h - target_h).max(0));
+
+        SetWindowPos(
+            hwnd,
+            None,
+            target_x,
+            target_y,
+            target_w,
+            target_h,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+        .map_err(|e| format!("창 이동 실패: {}", e))?;
+
+        if was_maximized {
+            let _ = ShowWindow(hwnd, SW_MAXIMIZE);
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

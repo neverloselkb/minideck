@@ -16,6 +16,34 @@ impl Default for ScreenshotTarget {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CommandShell {
+    Cmd,
+    PowerShell,
+}
+
+impl Default for CommandShell {
+    fn default() -> Self {
+        Self::Cmd
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SystemPowerAction {
+    Lock,
+    MonitorOff,
+    Sleep,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MultiActionStep {
+    pub action: Box<ActionConfig>,
+    #[serde(default)]
+    pub delay_ms: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ActionConfig {
     BrowserMute {
@@ -30,14 +58,46 @@ pub enum ActionConfig {
         #[serde(default)]
         site: Option<String>,
     },
+    MediaNext,
+    MediaPrev,
     VolumeDelta {
         delta: i8,
     },
+    SetVolume {
+        percent: u8,
+    },
     MasterMute,
+    MicMute,
+    AppMute {
+        process_name: String,
+    },
+    SendHotkey {
+        keys: String,
+    },
+    PasteText {
+        text: String,
+        #[serde(default)]
+        press_enter: bool,
+    },
     Launch {
         target: String,
         #[serde(default)]
         args: Option<String>,
+    },
+    OpenUrl {
+        url: String,
+        #[serde(default)]
+        browser: Option<String>,
+    },
+    CloseApp {
+        process_name: String,
+        #[serde(default)]
+        force: bool,
+    },
+    RunCommand {
+        command: String,
+        #[serde(default)]
+        shell: CommandShell,
     },
     Screenshot {
         #[serde(default)]
@@ -49,6 +109,15 @@ pub enum ActionConfig {
         process_name: Option<String>,
         #[serde(default)]
         title_contains: Option<String>,
+    },
+    MoveWindowNextMonitor,
+    PinActiveWindow,
+    SystemPower {
+        action: SystemPowerAction,
+    },
+    MultiAction {
+        #[serde(default)]
+        steps: Vec<MultiActionStep>,
     },
 }
 

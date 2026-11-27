@@ -7,7 +7,7 @@ use windows::{
     Win32::{
         Foundation::{CloseHandle, RPC_E_CHANGED_MODE},
         Media::Audio::{
-            eConsole, eRender, Endpoints::IAudioEndpointVolume, IAudioSessionControl2,
+            eCapture, eConsole, eRender, Endpoints::IAudioEndpointVolume, IAudioSessionControl2,
             IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, ISimpleAudioVolume,
             MMDeviceEnumerator,
         },
@@ -27,6 +27,7 @@ pub struct AudioStatus {
     pub master_muted: bool,
     pub browser_muted: Option<bool>,
     pub active_browser_sessions: usize,
+    pub mic_muted: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,6 +101,38 @@ fn default_render_device() -> Result<IMMDevice, String> {
         enumerator
             .GetDefaultAudioEndpoint(eRender, eConsole)
             .map_err(|e| format!("기본 출력 오디오 장치를 찾을 수 없습니다: {}", e))
+    }
+}
+
+#[cfg(windows)]
+fn default_capture_device() -> Result<IMMDevice, String> {
+    unsafe {
+        let enumerator: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+                .map_err(|e| format!("오디오 장치 열거기 생성 실패: {}", e))?;
+        enumerator
+            .GetDefaultAudioEndpoint(eCapture, eConsole)
+            .map_err(|e| format!("기본 마이크 장치를 찾을 수 없습니다: {}", e))
+    }
+}
+
+#[cfg(windows)]
+pub fn toggle_mic_mute() -> Result<bool, String> {
+    let _com = ComGuard::init()?;
+    let device = default_capture_device()?;
+    unsafe {
+        let endpoint: IAudioEndpointVolume = device
+            .Activate(CLSCTX_ALL, None)
+            .map_err(|e| format!("마이크 볼륨 인터페이스 획득 실패: {}", e))?;
+        let current = endpoint
+            .GetMute()
+            .map_err(|e| format!("마이크 음소거 상태 조회 실패: {}", e))?
+            .as_bool();
+        let next = !current;
+        endpoint
+            .SetMute(next, &GUID::zeroed())
+            .map_err(|e| format!("마이크 음소거 변경 실패: {}", e))?;
+        Ok(next)
     }
 }
 
@@ -287,11 +320,18 @@ pub fn get_audio_status(browser_processes: &[String]) -> Result<AudioStatus, Str
             Some(all_muted)
         };
 
+        let mic_muted = default_capture_device()
+            .ok()
+            .and_then(|mic| mic.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok())
+            .and_then(|ep| ep.GetMute().ok())
+            .map(|b| b.as_bool());
+
         Ok(AudioStatus {
             master_volume_percent,
             master_muted,
             browser_muted,
             active_browser_sessions,
+            mic_muted,
         })
     }
 }

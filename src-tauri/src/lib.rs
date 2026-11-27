@@ -65,9 +65,9 @@ fn get_startup_warnings(state: State<AppState>) -> Vec<String> {
 }
 
 #[tauri::command]
-fn execute_tile(
+async fn execute_tile(
     app: AppHandle,
-    state: State<AppState>,
+    state: State<'_, AppState>,
     tile_id: String,
 ) -> Result<ActionOutcome, String> {
     let cfg = state
@@ -79,8 +79,13 @@ fn execute_tile(
         .tiles
         .iter()
         .find(|t| t.id == tile_id)
+        .cloned()
         .ok_or_else(|| format!("타일을 찾을 수 없습니다: {}", tile_id))?;
-    let outcome = actions::execute_action(&tile.action, &cfg);
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
+        actions::execute_action(&tile.action, &cfg)
+    })
+    .await
+    .map_err(|e| format!("실행 스레드 오류: {}", e))?;
     let _ = app.emit("action-executed", &outcome);
     Ok(outcome)
 }

@@ -321,7 +321,8 @@ body,
 }
 
 .field input,
-.field select {
+.field select,
+.field textarea {
   width: 100%;
   background: #0f1219;
   border: 1px solid var(--border);
@@ -329,14 +330,48 @@ body,
   color: var(--text);
   padding: 7px 9px;
   font-size: 12px;
+  font-family: inherit;
   outline: none;
   user-select: text;
   -webkit-user-select: text;
 }
 
 .field input:focus,
-.field select:focus {
+.field select:focus,
+.field textarea:focus {
   border-color: var(--accent);
+}
+
+.multi-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 210px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.multi-step-card {
+  background: #111520;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.multi-step-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.multi-step-idx {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  min-width: 18px;
 }
 
 .checkbox-row {
