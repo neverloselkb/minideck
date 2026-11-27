@@ -10,7 +10,8 @@ use windows::Win32::{
         Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE},
     },
     UI::Input::KeyboardAndMouse::{
-        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
+        MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+        KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, VIRTUAL_KEY,
     },
 };
 
@@ -23,10 +24,10 @@ pub fn parse_vk_token(token: &str) -> Option<u16> {
         }
     }
     match t.as_str() {
-        "CTRL" | "CONTROL" => Some(0x11),  // VK_CONTROL
-        "SHIFT" => Some(0x10),             // VK_SHIFT
-        "ALT" | "MENU" => Some(0x12),      // VK_MENU
-        "WIN" | "SUPER" | "LWIN" => Some(0x5B), // VK_LWIN
+        "CTRL" | "CONTROL" | "LCTRL" => Some(0xA2), // VK_LCONTROL
+        "SHIFT" | "LSHIFT" => Some(0xA0),           // VK_LSHIFT
+        "ALT" | "MENU" | "LALT" => Some(0xA4),      // VK_LMENU
+        "WIN" | "SUPER" | "LWIN" => Some(0x5B),     // VK_LWIN
         "SPACE" => Some(0x20),
         "ENTER" | "RETURN" => Some(0x0D),
         "TAB" => Some(0x09),
@@ -100,18 +101,31 @@ pub fn parse_hotkey_combo(combo: &str) -> Result<Vec<u16>, String> {
 }
 
 #[cfg(windows)]
+fn is_extended_vk(vk: u16) -> bool {
+    matches!(
+        vk,
+        0x21..=0x28 | 0x2C..=0x2E | 0x5B | 0x5C
+    )
+}
+
+#[cfg(windows)]
 fn make_key_input(vk: u16, key_up: bool) -> INPUT {
+    let scan = unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) } as u16;
+    let mut flags = if key_up {
+        KEYEVENTF_KEYUP
+    } else {
+        Default::default()
+    };
+    if is_extended_vk(vk) {
+        flags |= KEYEVENTF_EXTENDEDKEY;
+    }
     INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
                 wVk: VIRTUAL_KEY(vk),
-                wScan: 0,
-                dwFlags: if key_up {
-                    KEYEVENTF_KEYUP
-                } else {
-                    Default::default()
-                },
+                wScan: scan,
+                dwFlags: flags,
                 time: 0,
                 dwExtraInfo: 0,
             },
@@ -122,16 +136,18 @@ fn make_key_input(vk: u16, key_up: bool) -> INPUT {
 #[cfg(windows)]
 pub fn send_hotkey(combo: &str) -> Result<(), String> {
     let vks = parse_hotkey_combo(combo)?;
-    let mut inputs = Vec::with_capacity(vks.len() * 2);
-    for &vk in &vks {
-        inputs.push(make_key_input(vk, false));
+    let downs: Vec<INPUT> = vks.iter().map(|&vk| make_key_input(vk, false)).collect();
+    let ups: Vec<INPUT> = vks.iter().rev().map(|&vk| make_key_input(vk, true)).collect();
+
+    let sent_down = unsafe { SendInput(&downs, std::mem::size_of::<INPUT>() as i32) };
+    if sent_down != downs.len() as u32 {
+        return Err(format!("단축키 누름 전송 실패: {}", combo));
     }
-    for &vk in vks.iter().rev() {
-        inputs.push(make_key_input(vk, true));
-    }
-    let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
-    if sent != inputs.len() as u32 {
-        return Err(format!("단축키 전송 실패: {}", combo));
+    // Hold briefly so global hooks (e.g. Discord keybind listener, games) reliably register the combo
+    thread::sleep(Duration::from_millis(40));
+    let sent_up = unsafe { SendInput(&ups, std::mem::size_of::<INPUT>() as i32) };
+    if sent_up != ups.len() as u32 {
+        return Err(format!("단축키 해제 전송 실패: {}", combo));
     }
     Ok(())
 }
@@ -191,9 +207,9 @@ mod tests {
 
     #[test]
     fn test_parse_hotkey_combo_parses_modifiers_and_keys() {
-        assert_eq!(parse_hotkey_combo("Ctrl+Shift+M").unwrap(), vec![0x11, 0x10, 0x4D]);
+        assert_eq!(parse_hotkey_combo("Ctrl+Shift+M").unwrap(), vec![0xA2, 0xA0, 0x4D]);
         assert_eq!(parse_hotkey_combo("Win+D").unwrap(), vec![0x5B, 0x44]);
-        assert_eq!(parse_hotkey_combo("Alt+F9").unwrap(), vec![0x12, 0x78]);
+        assert_eq!(parse_hotkey_combo("Alt+F9").unwrap(), vec![0xA4, 0x78]);
         assert!(parse_hotkey_combo("").is_err());
         assert!(parse_hotkey_combo("Ctrl+UnknownKey").is_err());
     }
