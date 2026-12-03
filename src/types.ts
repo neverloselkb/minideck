@@ -67,6 +67,7 @@ export interface AppConfig {
   browser_processes: string[];
   volume_step: number;
   window_position?: [number, number] | null;
+  window_size?: [number, number] | null;
   tiles: Tile[];
 }
 

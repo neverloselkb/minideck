@@ -228,6 +228,8 @@ pub struct AppConfig {
     pub volume_step: u8,
     #[serde(default)]
     pub window_position: Option<(i32, i32)>,
+    #[serde(default)]
+    pub window_size: Option<(u32, u32)>,
     #[serde(default = "default_tiles")]
     pub tiles: Vec<Tile>,
 }
@@ -333,6 +335,7 @@ pub fn default_config() -> AppConfig {
         browser_processes: default_browser_processes(),
         volume_step: default_volume_step(),
         window_position: None,
+        window_size: None,
         tiles: default_tiles(),
     }
 }

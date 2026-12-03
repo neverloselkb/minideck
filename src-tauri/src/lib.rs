@@ -20,7 +20,7 @@ use tauri::{
     image::Image,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, PhysicalPosition, State, WindowEvent,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WindowEvent,
 };
 
 pub struct AppState {
@@ -43,11 +43,15 @@ fn get_config(state: State<AppState>) -> Result<AppConfig, String> {
 fn save_config(
     app: AppHandle,
     state: State<AppState>,
-    new_config: AppConfig,
+    mut new_config: AppConfig,
 ) -> Result<Vec<String>, String> {
-    save_config_to_path(&state.config_path, &new_config)?;
     if let Ok(mut guard) = state.config.lock() {
+        new_config.window_position = guard.window_position;
+        new_config.window_size = guard.window_size;
+        save_config_to_path(&state.config_path, &new_config)?;
         *guard = new_config.clone();
+    } else {
+        save_config_to_path(&state.config_path, &new_config)?;
     }
     if let Some(deck) = app.get_webview_window("deck") {
         let _ = deck.set_always_on_top(new_config.always_on_top);
@@ -326,7 +330,13 @@ pub fn run() {
                             let _ = actions::screenshot::open_folder(&parent.to_string_lossy());
                         }
                     }
-                    "quit" => app.exit(0),
+                    "quit" => {
+                        let state = app.state::<AppState>();
+                        if let Ok(guard) = state.config.lock() {
+                            let _ = save_config_to_path(&state.config_path, &guard);
+                        };
+                        app.exit(0);
+                    }
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -343,6 +353,11 @@ pub fn run() {
 
             // Configure deck window
             if let Some(deck) = app.get_webview_window("deck") {
+                if let Some((w, h)) = initial_cfg.window_size {
+                    if w >= 260 && h >= 200 {
+                        let _ = deck.set_size(PhysicalSize::new(w, h));
+                    }
+                }
                 if let Some((x, y)) = initial_cfg.window_position {
                     let monitors: Vec<(i32, i32, u32, u32)> = deck
                         .available_monitors()
@@ -382,6 +397,24 @@ pub fn run() {
                         let state = deck_handle.state::<AppState>();
                         if let Ok(mut guard) = state.config.lock() {
                             guard.window_position = Some((pos.x, pos.y));
+                            if let Ok(mut last) = last_pos_save.lock() {
+                                if last.elapsed() >= Duration::from_millis(500) {
+                                    let _ = save_config_to_path(&state.config_path, &guard);
+                                    *last = Instant::now();
+                                }
+                            }
+                        };
+                    }
+                    WindowEvent::Resized(size) => {
+                        if deck_win.is_minimized().unwrap_or(false)
+                            || size.width < 260
+                            || size.height < 200
+                        {
+                            return;
+                        }
+                        let state = deck_handle.state::<AppState>();
+                        if let Ok(mut guard) = state.config.lock() {
+                            guard.window_size = Some((size.width, size.height));
                             if let Ok(mut last) = last_pos_save.lock() {
                                 if last.elapsed() >= Duration::from_millis(500) {
                                     let _ = save_config_to_path(&state.config_path, &guard);
