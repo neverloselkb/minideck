@@ -45,18 +45,26 @@ fn save_config(
     state: State<AppState>,
     mut new_config: AppConfig,
 ) -> Result<Vec<String>, String> {
-    if let Ok(mut guard) = state.config.lock() {
+    let hotkeys_changed = if let Ok(mut guard) = state.config.lock() {
+        let changed = guard.deck_toggle_hotkey != new_config.deck_toggle_hotkey
+            || guard.palette_hotkey != new_config.palette_hotkey;
         new_config.window_position = guard.window_position;
         new_config.window_size = guard.window_size;
         save_config_to_path(&state.config_path, &new_config)?;
         *guard = new_config.clone();
+        changed
     } else {
         save_config_to_path(&state.config_path, &new_config)?;
-    }
+        true
+    };
     if let Some(deck) = app.get_webview_window("deck") {
         let _ = deck.set_always_on_top(new_config.always_on_top);
     }
-    let hotkey_warnings = hotkeys::sync_hotkeys(&app, &new_config);
+    let hotkey_warnings = if hotkeys_changed {
+        hotkeys::sync_hotkeys(&app, &new_config)
+    } else {
+        Vec::new()
+    };
     let _ = app.emit("config-updated", &new_config);
     Ok(hotkey_warnings)
 }

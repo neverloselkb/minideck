@@ -173,7 +173,7 @@ fn default_deck_toggle_hotkey() -> String {
 }
 
 fn default_palette_hotkey() -> String {
-    "Alt+Space".to_string()
+    "Ctrl+Shift+Space".to_string()
 }
 
 fn default_screenshot_dir() -> String {
@@ -473,6 +473,6 @@ mod tests {
         assert_eq!(parsed.columns, 3);
         assert_eq!(parsed.volume_step, 5);
         assert_eq!(parsed.deck_toggle_hotkey, "Ctrl+Shift+D");
-        assert_eq!(parsed.palette_hotkey, "Alt+Space");
+        assert_eq!(parsed.palette_hotkey, "Ctrl+Shift+Space");
     }
 }
