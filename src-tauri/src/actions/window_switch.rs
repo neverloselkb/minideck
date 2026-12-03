@@ -15,11 +15,11 @@ use windows::{
             PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
         },
         UI::WindowsAndMessaging::{
-            BringWindowToTop, EnumWindows, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect,
-            GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
-            IsWindowVisible, IsZoomed, SetForegroundWindow, SetWindowPos, ShowWindow, GWL_EXSTYLE,
-            HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-            SW_MAXIMIZE, SW_RESTORE, SW_SHOW, WS_EX_TOPMOST,
+            BringWindowToTop, EnumWindows, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW,
+            GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
+            IsIconic, IsWindowVisible, IsZoomed, SetForegroundWindow, SetWindowPos, ShowWindow,
+            GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            SWP_NOZORDER, SW_MAXIMIZE, SW_RESTORE, SW_SHOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
         },
     },
 };
@@ -187,6 +187,46 @@ pub fn switch_to_window(
     Ok(found.title.clone())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ZOrderCandidate {
+    pub hwnd: isize,
+    pub is_topmost: bool,
+    pub is_own_process: bool,
+    pub is_shell: bool,
+}
+
+pub fn pick_last_focused_window(candidates: &[ZOrderCandidate]) -> Option<isize> {
+    let valid = |c: &&ZOrderCandidate| !c.is_own_process && !c.is_shell;
+    candidates
+        .iter()
+        .find(|c| valid(c) && !c.is_topmost)
+        .or_else(|| candidates.iter().find(|c| valid(c)))
+        .map(|c| c.hwnd)
+}
+
+#[cfg(windows)]
+fn is_shell_class(class_name: &str) -> bool {
+    matches!(
+        class_name,
+        "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "Progman"
+            | "WorkerW"
+            | "Windows.UI.Core.CoreWindow"
+            | "NotifyIconOverflowWindow"
+    )
+}
+
+#[cfg(windows)]
+fn window_class_name(hwnd: HWND) -> String {
+    let mut buf = [0u16; 128];
+    let len = unsafe { GetClassNameW(hwnd, &mut buf) };
+    if len <= 0 {
+        return String::new();
+    }
+    String::from_utf16_lossy(&buf[..len as usize])
+}
+
 #[cfg(windows)]
 fn is_own_process_window(hwnd: HWND) -> bool {
     let mut pid: u32 = 0;
@@ -197,15 +237,58 @@ fn is_own_process_window(hwnd: HWND) -> bool {
 }
 
 #[cfg(windows)]
+unsafe extern "system" fn enum_zorder_candidates_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+        return BOOL(1);
+    }
+    if GetWindowTextLengthW(hwnd) <= 0 {
+        return BOOL(1);
+    }
+    let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if (ex_style & (WS_EX_TOOLWINDOW.0 as isize)) != 0 {
+        return BOOL(1);
+    }
+    let class_name = window_class_name(hwnd);
+    let is_topmost = (ex_style & (WS_EX_TOPMOST.0 as isize)) != 0;
+    let list = &mut *(lparam.0 as *mut Vec<ZOrderCandidate>);
+    list.push(ZOrderCandidate {
+        hwnd: hwnd.0 as isize,
+        is_topmost,
+        is_own_process: is_own_process_window(hwnd),
+        is_shell: is_shell_class(&class_name),
+    });
+    BOOL(1)
+}
+
+#[cfg(windows)]
+fn resolve_last_focused_external_window() -> Result<HWND, String> {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if !fg.0.is_null()
+            && IsWindowVisible(fg).as_bool()
+            && !IsIconic(fg).as_bool()
+            && !is_own_process_window(fg)
+            && !is_shell_class(&window_class_name(fg))
+            && GetWindowTextLengthW(fg) > 0
+        {
+            return Ok(fg);
+        }
+
+        let mut candidates: Vec<ZOrderCandidate> = Vec::new();
+        let _ = EnumWindows(
+            Some(enum_zorder_candidates_proc),
+            LPARAM(&mut candidates as *mut Vec<ZOrderCandidate> as isize),
+        );
+        pick_last_focused_window(&candidates)
+            .map(|raw| HWND(raw as *mut _))
+            .ok_or_else(|| "이동하거나 제어할 수 있는 최근 창을 찾지 못했습니다.".to_string())
+    }
+}
+
+#[cfg(windows)]
 pub fn toggle_pin_active_window() -> Result<bool, String> {
     unsafe {
-        let hwnd = GetForegroundWindow();
-        if hwnd.0.is_null() {
-            return Err("현재 활성화된 창이 없습니다.".to_string());
-        }
-        if is_own_process_window(hwnd) {
-            return Err("MiniDeck 창은 제외됩니다. 다른 프로그램 창을 선택해 주세요.".to_string());
-        }
+        let hwnd = resolve_last_focused_external_window()?;
         let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         let is_topmost = (ex_style & (WS_EX_TOPMOST.0 as isize)) != 0;
         let next_topmost = !is_topmost;
@@ -249,13 +332,7 @@ unsafe extern "system" fn enum_monitors_proc(
 #[cfg(windows)]
 pub fn move_active_window_next_monitor() -> Result<(), String> {
     unsafe {
-        let hwnd = GetForegroundWindow();
-        if hwnd.0.is_null() {
-            return Err("현재 활성화된 창이 없습니다.".to_string());
-        }
-        if is_own_process_window(hwnd) {
-            return Err("MiniDeck 창은 제외됩니다. 이동할 다른 창을 먼저 선택해 주세요.".to_string());
-        }
+        let hwnd = resolve_last_focused_external_window()?;
         let mut monitors: Vec<(HMONITOR, RECT)> = Vec::new();
         let _ = EnumDisplayMonitors(
             None,
@@ -316,6 +393,39 @@ pub fn move_active_window_next_monitor() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_pick_last_focused_window_prefers_non_topmost_and_skips_self_and_shell() {
+        let candidates = vec![
+            ZOrderCandidate {
+                hwnd: 1,
+                is_topmost: true,
+                is_own_process: true,
+                is_shell: false,
+            },
+            ZOrderCandidate {
+                hwnd: 2,
+                is_topmost: true,
+                is_own_process: false,
+                is_shell: true,
+            },
+            ZOrderCandidate {
+                hwnd: 3,
+                is_topmost: true,
+                is_own_process: false,
+                is_shell: false,
+            },
+            ZOrderCandidate {
+                hwnd: 4,
+                is_topmost: false,
+                is_own_process: false,
+                is_shell: false,
+            },
+        ];
+        assert_eq!(pick_last_focused_window(&candidates), Some(4));
+        assert_eq!(pick_last_focused_window(&candidates[..3]), Some(3));
+        assert_eq!(pick_last_focused_window(&candidates[..2]), None);
+    }
 
     #[test]
     fn test_match_window_by_process_and_title_case_insensitive() {
