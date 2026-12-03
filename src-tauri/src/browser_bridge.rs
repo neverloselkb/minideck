@@ -8,6 +8,18 @@ use std::thread;
 use std::time::Duration;
 
 pub const BRIDGE_PORT: u16 = 47821;
+const MAX_SSE_CLIENTS: usize = 16;
+const MAX_HEADER_LINES: usize = 64;
+
+pub fn is_allowed_origin(origin: Option<&str>) -> bool {
+    let Some(raw) = origin.map(str::trim).filter(|s| !s.is_empty()) else {
+        return true;
+    };
+    let lower = raw.to_ascii_lowercase();
+    lower.starts_with("chrome-extension://")
+        || lower.starts_with("extension://")
+        || lower.starts_with("moz-extension://")
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -201,9 +213,18 @@ fn handle_connection(mut stream: TcpStream, state: Arc<BridgeState>) {
     }
 
     let mut content_length: usize = 0;
+    let mut origin: Option<String> = None;
+    let mut header_count: usize = 0;
     loop {
+        header_count += 1;
+        if header_count > MAX_HEADER_LINES {
+            let _ = stream.write_all(
+                b"HTTP/1.1 431 Request Header Fields Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+            return;
+        }
         let mut line = String::new();
-        if reader.read_line(&mut line).is_err() {
+        if reader.read_line(&mut line).is_err() || line.len() > 8192 {
             return;
         }
         let trimmed = line.trim();
@@ -213,17 +234,33 @@ fn handle_connection(mut stream: TcpStream, state: Arc<BridgeState>) {
         if let Some((k, v)) = trimmed.split_once(':') {
             if k.eq_ignore_ascii_case("content-length") {
                 content_length = v.trim().parse().unwrap_or(0);
+            } else if k.eq_ignore_ascii_case("origin") {
+                origin = Some(v.trim().to_string());
             }
         }
     }
+
+    if !is_allowed_origin(origin.as_deref()) {
+        let _ = stream.write_all(
+            b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        );
+        return;
+    }
+
+    let cors_header = origin
+        .as_deref()
+        .map(|o| format!("Access-Control-Allow-Origin: {}\r\n", o))
+        .unwrap_or_default();
 
     let method = request_line.split_whitespace().next().unwrap_or("");
     let path = request_line.split_whitespace().nth(1).unwrap_or("");
 
     if method == "OPTIONS" {
-        let _ = stream.write_all(
-            b"HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nConnection: close\r\n\r\n",
+        let resp = format!(
+            "HTTP/1.1 204 No Content\r\n{}Access-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nConnection: close\r\n\r\n",
+            cors_header
         );
+        let _ = stream.write_all(resp.as_bytes());
         return;
     }
 
@@ -231,7 +268,7 @@ fn handle_connection(mut stream: TcpStream, state: Arc<BridgeState>) {
         let browser = parse_query_param(&request_line, "browser")
             .map(|b| normalize_browser_name(&b))
             .unwrap_or_else(|| "chrome".to_string());
-        handle_sse_client(stream, state, browser);
+        handle_sse_client(stream, state, browser, &cors_header);
         return;
     }
 
@@ -247,9 +284,11 @@ fn handle_connection(mut stream: TcpStream, state: Arc<BridgeState>) {
                 }
             }
         }
-        let _ = stream.write_all(
-            b"HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}",
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\n{}Content-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{{\"ok\":true}}",
+            cors_header
         );
+        let _ = stream.write_all(resp.as_bytes());
         return;
     }
 
@@ -257,7 +296,8 @@ fn handle_connection(mut stream: TcpStream, state: Arc<BridgeState>) {
         let browsers = connected_browsers();
         let body = serde_json::to_string(&browsers).unwrap_or_else(|_| "[]".to_string());
         let resp = format!(
-            "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            "HTTP/1.1 200 OK\r\n{}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            cors_header,
             body.len(),
             body
         );
@@ -268,16 +308,28 @@ fn handle_connection(mut stream: TcpStream, state: Arc<BridgeState>) {
     let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
 }
 
-fn handle_sse_client(mut stream: TcpStream, state: Arc<BridgeState>, browser: String) {
+fn handle_sse_client(
+    mut stream: TcpStream,
+    state: Arc<BridgeState>,
+    browser: String,
+    cors_header: &str,
+) {
+    if let Ok(clients) = state.clients.lock() {
+        if clients.len() >= MAX_SSE_CLIENTS {
+            let _ = stream.write_all(
+                b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+            return;
+        }
+    }
+
     let _ = stream.set_read_timeout(None);
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
 
-    let header = "HTTP/1.1 200 OK\r\n\
-        Content-Type: text/event-stream\r\n\
-        Cache-Control: no-cache\r\n\
-        Connection: keep-alive\r\n\
-        Access-Control-Allow-Origin: *\r\n\r\n\
-        : connected\n\n";
+    let header = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n{}\r\n: connected\n\n",
+        cors_header
+    );
     if stream.write_all(header.as_bytes()).is_err() {
         return;
     }
@@ -318,6 +370,16 @@ fn handle_sse_client(mut stream: TcpStream, state: Arc<BridgeState>, browser: St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_is_allowed_origin_blocks_web_origins_and_allows_extensions() {
+        assert!(is_allowed_origin(None));
+        assert!(is_allowed_origin(Some("chrome-extension://abcdefg")));
+        assert!(is_allowed_origin(Some("extension://abcdefg")));
+        assert!(is_allowed_origin(Some("moz-extension://12345")));
+        assert!(!is_allowed_origin(Some("https://evil.example.com")));
+        assert!(!is_allowed_origin(Some("http://localhost:8080")));
+    }
 
     #[test]
     fn test_matches_browser_filter_handles_none_and_case_insensitive_names() {

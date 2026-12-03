@@ -67,7 +67,7 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
   const applyDeckBackground = () => {
     const bgColor = config.background_color || "#0f1117";
     gridEl.style.backgroundColor = bgColor;
-    if (config.background_image) {
+    if (isSafeImageDataUrl(config.background_image)) {
       const dim = Math.max(0, Math.min(85, config.background_dim ?? 35)) / 100;
       gridEl.style.backgroundImage = `linear-gradient(rgba(0, 0, 0, ${dim}), rgba(0, 0, 0, ${dim})), url("${config.background_image}")`;
       gridEl.classList.add("has-bg-image");
@@ -86,14 +86,15 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
 
     config.tiles.forEach((tile, idx) => {
       const btn = document.createElement("button");
+      const safeIconImg = isSafeImageDataUrl(tile.icon_image) ? tile.icon_image : null;
       const classes = ["tile"];
       if (editMode) classes.push("editing");
-      if (tile.icon_image) classes.push("has-image");
+      if (safeIconImg) classes.push("has-image");
       if (!tile.label.trim()) classes.push("no-label");
       btn.className = classes.join(" ");
-      if (tile.icon_image) {
+      if (safeIconImg) {
         btn.style.backgroundColor = tile.color || "#232836";
-        btn.style.backgroundImage = `url("${tile.icon_image}")`;
+        btn.style.backgroundImage = `url("${safeIconImg}")`;
       } else {
         btn.style.background = tile.color || "#232836";
       }
@@ -202,7 +203,7 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
         : "";
       btn.innerHTML = `
         ${badgeHtml}
-        ${tile.icon_image ? "" : `<span class="tile-icon">${escapeHtml(tile.icon)}</span>`}
+        ${safeIconImg ? "" : `<span class="tile-icon">${escapeHtml(tile.icon)}</span>`}
         ${labelHtml}
       `;
 
@@ -360,6 +361,13 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
   if (warnings.length > 0) {
     showToast(warnings[0], true);
   }
+}
+
+function isSafeImageDataUrl(val?: string | null): val is string {
+  return (
+    typeof val === "string" &&
+    /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(val)
+  );
 }
 
 function escapeHtml(text: string): string {
