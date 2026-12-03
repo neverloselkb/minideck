@@ -70,6 +70,43 @@ const ACTION_GROUPS: ActionOptionGroup[] = [
 
 let modalOpen = false;
 
+const EMOJI_PRESETS = [
+  "🔇", "🔊", "🔉", "⏯️", "⏭️", "⏮️", "🎙️", "🎧", "🎵", "📺",
+  "🎮", "🕹️", "💬", "🌐", "🚀", "📝", "📂", "⚙️", "⚡", "🔥",
+  "📸", "🖥️", "📌", "🔒", "🌙", "⌨️", "✂️", "📋", "🔔", "⏱️",
+  "⭐", "❤️", "✅", "❌", "💡", "🎯", "🛠️", "📦", "🎬", "📡",
+];
+
+function resizeImageFileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("이미지 파일 읽기 실패"));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("지원하지 않는 이미지 형식입니다"));
+      img.onload = () => {
+        const maxSide = 160;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          reject(new Error("캔버스 초기화 실패"));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        const webp = canvas.toDataURL("image/webp", 0.85);
+        resolve(webp.startsWith("data:image/webp") ? webp : canvas.toDataURL("image/png"));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 function defaultActionForType(type: ActionConfig["type"]): ActionConfig {
   switch (type) {
     case "browser_mute":
@@ -423,10 +460,13 @@ export async function openTileEditorModal(
         id: `tile-${Date.now()}`,
         label: "새 버튼",
         icon: "⚡",
+        icon_image: null,
         color: "#232836",
         hotkey: null,
         action: { type: "launch", target: "", args: null },
       };
+
+  let showEmojiPicker = false;
 
   const backdrop = document.createElement("div");
   backdrop.className = "modal-backdrop";
@@ -483,13 +523,44 @@ export async function openTileEditorModal(
               <label>버튼 이름</label>
               <input id="f-label" type="text" value="${escapeAttr(draft.label)}" />
             </div>
-            <div class="field" style="flex: 0.7">
-              <label>아이콘</label>
-              <input id="f-icon" type="text" value="${escapeAttr(draft.icon)}" />
+            <div class="field" style="flex: 1">
+              <label>이모지 아이콘</label>
+              <div class="form-row" style="gap: 4px;">
+                <input id="f-icon" type="text" value="${escapeAttr(draft.icon)}" style="text-align:center;" />
+                <button type="button" class="btn" id="m-emoji-toggle" title="이모지 선택" style="padding: 4px 8px;">😀</button>
+              </div>
             </div>
             <div class="field" style="flex: 0.6">
               <label>색상</label>
               <input id="f-color" type="color" value="${escapeAttr(draft.color)}" style="height: 31px; padding: 2px;" />
+            </div>
+          </div>
+
+          ${
+            showEmojiPicker
+              ? `<div class="emoji-picker">
+                  ${EMOJI_PRESETS.map(
+                    (em) => `<button type="button" class="emoji-opt" data-emoji="${em}">${em}</button>`
+                  ).join("")}
+                </div>`
+              : ""
+          }
+
+          <div class="field">
+            <label>버튼 배경 이미지 (선택 — 설정 시 이미지가 버튼 배경으로 표시됨)</label>
+            <div class="img-preview-row">
+              ${
+                draft.icon_image
+                  ? `<img class="img-preview" src="${escapeAttr(draft.icon_image)}" alt="preview" />`
+                  : ""
+              }
+              <input id="f-img-file" type="file" accept="image/*" style="display:none;" />
+              <button type="button" class="btn" id="m-pick-img">🖼️ 이미지 선택</button>
+              ${
+                draft.icon_image
+                  ? `<button type="button" class="btn btn-danger" id="m-clear-img">제거</button>`
+                  : ""
+              }
             </div>
           </div>
 
@@ -546,6 +617,44 @@ export async function openTileEditorModal(
         readActionFieldsFromDom(backdrop, draft.action, "f-");
       }
     };
+
+    backdrop.querySelector("#m-emoji-toggle")?.addEventListener("click", () => {
+      syncCommonFields();
+      showEmojiPicker = !showEmojiPicker;
+      render();
+    });
+
+    backdrop.querySelectorAll<HTMLButtonElement>(".emoji-opt").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        syncCommonFields();
+        draft.icon = btn.dataset.emoji || "⚡";
+        showEmojiPicker = false;
+        render();
+      });
+    });
+
+    const imgInput = backdrop.querySelector("#f-img-file") as HTMLInputElement | null;
+    backdrop.querySelector("#m-pick-img")?.addEventListener("click", () => {
+      imgInput?.click();
+    });
+
+    imgInput?.addEventListener("change", async () => {
+      const file = imgInput.files?.[0];
+      if (!file) return;
+      syncCommonFields();
+      try {
+        draft.icon_image = await resizeImageFileToDataUrl(file);
+        render();
+      } catch (err) {
+        onSaved(config, [String(err)]);
+      }
+    });
+
+    backdrop.querySelector("#m-clear-img")?.addEventListener("click", () => {
+      syncCommonFields();
+      draft.icon_image = null;
+      render();
+    });
 
     backdrop.querySelector("#f-action-type")?.addEventListener("change", (e) => {
       syncCommonFields();

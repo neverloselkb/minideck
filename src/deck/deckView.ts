@@ -71,8 +71,16 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
 
     config.tiles.forEach((tile, idx) => {
       const btn = document.createElement("button");
-      btn.className = editMode ? "tile editing" : "tile";
-      btn.style.background = tile.color || "#232836";
+      const classes = ["tile"];
+      if (editMode) classes.push("editing");
+      if (tile.icon_image) classes.push("has-image");
+      btn.className = classes.join(" ");
+      if (tile.icon_image) {
+        btn.style.backgroundColor = tile.color || "#232836";
+        btn.style.backgroundImage = `url("${tile.icon_image}")`;
+      } else {
+        btn.style.background = tile.color || "#232836";
+      }
       btn.title = editMode ? `${tile.label} (클릭하여 편집)` : tile.label;
 
       let badgeHtml = "";
@@ -94,7 +102,7 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
 
       btn.innerHTML = `
         ${badgeHtml}
-        <span class="tile-icon">${escapeHtml(tile.icon)}</span>
+        ${tile.icon_image ? "" : `<span class="tile-icon">${escapeHtml(tile.icon)}</span>`}
         <span class="tile-label">${escapeHtml(tile.label)}</span>
       `;
 

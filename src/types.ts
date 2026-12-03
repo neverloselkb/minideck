@@ -52,6 +52,7 @@ export interface Tile {
   id: string;
   label: string;
   icon: string;
+  icon_image?: string | null;
   color: string;
   hotkey?: string | null;
   action: ActionConfig;

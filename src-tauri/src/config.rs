@@ -147,6 +147,8 @@ pub struct Tile {
     pub label: String,
     #[serde(default = "default_icon")]
     pub icon: String,
+    #[serde(default)]
+    pub icon_image: Option<String>,
     #[serde(default = "default_color")]
     pub color: String,
     #[serde(default)]
@@ -240,6 +242,7 @@ fn default_tiles() -> Vec<Tile> {
             id: "browser-mute".to_string(),
             label: "방송 음소거".to_string(),
             icon: "🔇".to_string(),
+            icon_image: None,
             color: "#3b2232".to_string(),
             hotkey: None,
             action: ActionConfig::BrowserMute {
@@ -251,6 +254,7 @@ fn default_tiles() -> Vec<Tile> {
             id: "media-play-pause".to_string(),
             label: "재생 / 정지".to_string(),
             icon: "⏯️".to_string(),
+            icon_image: None,
             color: "#1e3246".to_string(),
             hotkey: None,
             action: ActionConfig::MediaPlayPause {
@@ -262,6 +266,7 @@ fn default_tiles() -> Vec<Tile> {
             id: "vol-down".to_string(),
             label: "볼륨 -".to_string(),
             icon: "🔉".to_string(),
+            icon_image: None,
             color: "#22293a".to_string(),
             hotkey: None,
             action: ActionConfig::VolumeDelta { delta: -5 },
@@ -270,6 +275,7 @@ fn default_tiles() -> Vec<Tile> {
             id: "vol-up".to_string(),
             label: "볼륨 +".to_string(),
             icon: "🔊".to_string(),
+            icon_image: None,
             color: "#22293a".to_string(),
             hotkey: None,
             action: ActionConfig::VolumeDelta { delta: 5 },
@@ -278,6 +284,7 @@ fn default_tiles() -> Vec<Tile> {
             id: "screenshot".to_string(),
             label: "스크린샷".to_string(),
             icon: "📸".to_string(),
+            icon_image: None,
             color: "#20342f".to_string(),
             hotkey: None,
             action: ActionConfig::Screenshot {
@@ -288,6 +295,7 @@ fn default_tiles() -> Vec<Tile> {
             id: "open-screenshot-folder".to_string(),
             label: "스샷 폴더".to_string(),
             icon: "📂".to_string(),
+            icon_image: None,
             color: "#2c2b22".to_string(),
             hotkey: None,
             action: ActionConfig::OpenScreenshotFolder,
@@ -296,6 +304,7 @@ fn default_tiles() -> Vec<Tile> {
             id: "switch-browser".to_string(),
             label: "브라우저 전환".to_string(),
             icon: "🌐".to_string(),
+            icon_image: None,
             color: "#252940".to_string(),
             hotkey: None,
             action: ActionConfig::SwitchWindow {
@@ -307,6 +316,7 @@ fn default_tiles() -> Vec<Tile> {
             id: "launch-notepad".to_string(),
             label: "메모장 실행".to_string(),
             icon: "📝".to_string(),
+            icon_image: None,
             color: "#2a2638".to_string(),
             hotkey: None,
             action: ActionConfig::Launch {

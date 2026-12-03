@@ -285,6 +285,7 @@ mod tests {
             id: "tile-discord".to_string(),
             label: "Discord 열기".to_string(),
             icon: "💬".to_string(),
+            icon_image: None,
             color: "#222".to_string(),
             hotkey: None,
             action: ActionConfig::SwitchWindow {
