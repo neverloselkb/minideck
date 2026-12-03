@@ -77,7 +77,7 @@ const EMOJI_PRESETS = [
   "⭐", "❤️", "✅", "❌", "💡", "🎯", "🛠️", "📦", "🎬", "📡",
 ];
 
-function resizeImageFileToDataUrl(file: File): Promise<string> {
+function resizeImageFileToDataUrl(file: File, maxSide = 160): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error("이미지 파일 읽기 실패"));
@@ -85,7 +85,6 @@ function resizeImageFileToDataUrl(file: File): Promise<string> {
       const img = new Image();
       img.onerror = () => reject(new Error("지원하지 않는 이미지 형식입니다"));
       img.onload = () => {
-        const maxSide = 160;
         const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
         const w = Math.max(1, Math.round(img.width * scale));
         const h = Math.max(1, Math.round(img.height * scale));
@@ -794,90 +793,190 @@ export async function openSettingsModal(
   const backdrop = document.createElement("div");
   backdrop.className = "modal-backdrop";
 
+  let draftBgImage: string | null = config.background_image ?? null;
+
   const close = async () => {
     backdrop.remove();
     modalOpen = false;
     await api.setDeckInteractive(false);
   };
 
-  backdrop.innerHTML = `
-    <div class="modal-card">
-      <div class="modal-header">
-        <h3 class="modal-title">MiniDeck 설정</h3>
-        <button class="icon-btn" id="s-close" title="닫기">✕</button>
-      </div>
-      <div class="form-grid">
-        <div class="form-row">
+  const renderSettings = () => {
+    const curCols =
+      (backdrop.querySelector("#s-cols") as HTMLInputElement | null)?.value ??
+      String(config.columns);
+    const curVolStep =
+      (backdrop.querySelector("#s-vol-step") as HTMLInputElement | null)?.value ??
+      String(config.volume_step);
+    const curBgColor =
+      (backdrop.querySelector("#s-bg-color") as HTMLInputElement | null)?.value ??
+      (config.background_color || "#0f1117");
+    const curBgDim =
+      (backdrop.querySelector("#s-bg-dim") as HTMLInputElement | null)?.value ??
+      String(config.background_dim ?? 35);
+    const curDeckHk =
+      (backdrop.querySelector("#s-deck-hk") as HTMLInputElement | null)?.value ??
+      config.deck_toggle_hotkey;
+    const curPalHk =
+      (backdrop.querySelector("#s-pal-hk") as HTMLInputElement | null)?.value ??
+      config.palette_hotkey;
+    const curSsDir =
+      (backdrop.querySelector("#s-ss-dir") as HTMLInputElement | null)?.value ??
+      config.screenshot_dir;
+    const curSsClip =
+      (backdrop.querySelector("#s-ss-clip") as HTMLInputElement | null)?.checked ??
+      config.screenshot_copy_clipboard;
+    const curBrowsers =
+      (backdrop.querySelector("#s-browsers") as HTMLInputElement | null)?.value ??
+      config.browser_processes.join(", ");
+
+    backdrop.innerHTML = `
+      <div class="modal-card">
+        <div class="modal-header">
+          <h3 class="modal-title">MiniDeck 설정</h3>
+          <button class="icon-btn" id="s-close" title="닫기">✕</button>
+        </div>
+        <div class="form-grid">
+          <div class="form-row">
+            <div class="field">
+              <label>그리드 열 수 (2~6)</label>
+              <input id="s-cols" type="number" min="2" max="6" value="${escapeAttr(curCols)}" />
+            </div>
+            <div class="field">
+              <label>기본 볼륨 단위 (%)</label>
+              <input id="s-vol-step" type="number" min="1" max="25" value="${escapeAttr(curVolStep)}" />
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="field">
+              <label>🎨 덱 배경 색상</label>
+              <div class="form-row" style="gap: 6px; align-items: center;">
+                <input id="s-bg-color" type="color" value="${escapeAttr(curBgColor)}" style="height: 31px; padding: 2px; flex: 1;" />
+                <button type="button" class="btn" id="s-bg-color-reset" style="padding: 5px 8px; font-size: 11px;">기본값</button>
+              </div>
+            </div>
+            <div class="field">
+              <label>배경 이미지 어둡기 (<span id="s-bg-dim-val">${escapeAttr(curBgDim)}</span>%)</label>
+              <input id="s-bg-dim" type="range" min="0" max="85" value="${escapeAttr(curBgDim)}" style="padding: 4px 0;" />
+            </div>
+          </div>
+
           <div class="field">
-            <label>그리드 열 수 (2~6)</label>
-            <input id="s-cols" type="number" min="2" max="6" value="${config.columns}" />
+            <label>🖼️ 덱 배경 이미지</label>
+            <div class="img-preview-row">
+              ${
+                draftBgImage
+                  ? `<img class="img-preview" src="${escapeAttr(draftBgImage)}" alt="bg-preview" />`
+                  : ""
+              }
+              <input id="s-bg-file" type="file" accept="image/*" style="display:none;" />
+              <button type="button" class="btn" id="s-pick-bg">🖼️ 배경 이미지 선택</button>
+              ${
+                draftBgImage
+                  ? `<button type="button" class="btn btn-danger" id="s-clear-bg">제거</button>`
+                  : ""
+              }
+            </div>
+          </div>
+
+          <div class="field">
+            <label>덱 보이기/숨기기 단축키 (비우면 미사용)</label>
+            <input id="s-deck-hk" type="text" value="${escapeAttr(curDeckHk)}" />
           </div>
           <div class="field">
-            <label>기본 볼륨 단위 (%)</label>
-            <input id="s-vol-step" type="number" min="1" max="25" value="${config.volume_step}" />
+            <label>퀵 명령어 팔레트 단축키 (비우면 미사용)</label>
+            <input id="s-pal-hk" type="text" value="${escapeAttr(curPalHk)}" />
+          </div>
+          <div class="field">
+            <label>스크린샷 저장 폴더</label>
+            <input id="s-ss-dir" type="text" value="${escapeAttr(curSsDir)}" />
+          </div>
+          <label class="checkbox-row">
+            <input id="s-ss-clip" type="checkbox" ${curSsClip ? "checked" : ""} />
+            스크린샷 촬영 시 클립보드에도 복사
+          </label>
+          <div class="field">
+            <label>음소거 대상 브라우저 프로세스 (쉼표 구분)</label>
+            <input id="s-browsers" type="text" value="${escapeAttr(curBrowsers)}" />
           </div>
         </div>
-        <div class="field">
-          <label>덱 보이기/숨기기 단축키 (비우면 미사용)</label>
-          <input id="s-deck-hk" type="text" value="${escapeAttr(config.deck_toggle_hotkey)}" />
-        </div>
-        <div class="field">
-          <label>퀵 명령어 팔레트 단축키 (비우면 미사용)</label>
-          <input id="s-pal-hk" type="text" value="${escapeAttr(config.palette_hotkey)}" />
-        </div>
-        <div class="field">
-          <label>스크린샷 저장 폴더</label>
-          <input id="s-ss-dir" type="text" value="${escapeAttr(config.screenshot_dir)}" />
-        </div>
-        <label class="checkbox-row">
-          <input id="s-ss-clip" type="checkbox" ${config.screenshot_copy_clipboard ? "checked" : ""} />
-          스크린샷 촬영 시 클립보드에도 복사
-        </label>
-        <div class="field">
-          <label>음소거 대상 브라우저 프로세스 (쉼표 구분)</label>
-          <input id="s-browsers" type="text" value="${escapeAttr(config.browser_processes.join(", "))}" />
+        <div class="modal-footer">
+          <button class="btn" id="s-open-cfg">설정 폴더 열기</button>
+          <div class="btn-group">
+            <button class="btn" id="s-cancel">취소</button>
+            <button class="btn btn-primary" id="s-save">저장</button>
+          </div>
         </div>
       </div>
-      <div class="modal-footer">
-        <button class="btn" id="s-open-cfg">설정 폴더 열기</button>
-        <div class="btn-group">
-          <button class="btn" id="s-cancel">취소</button>
-          <button class="btn btn-primary" id="s-save">저장</button>
-        </div>
-      </div>
-    </div>
-  `;
+    `;
 
-  backdrop.querySelector("#s-close")?.addEventListener("click", () => void close());
-  backdrop.querySelector("#s-cancel")?.addEventListener("click", () => void close());
-  backdrop.querySelector("#s-open-cfg")?.addEventListener("click", () => {
-    void api.openConfigFolder();
-  });
+    backdrop.querySelector("#s-close")?.addEventListener("click", () => void close());
+    backdrop.querySelector("#s-cancel")?.addEventListener("click", () => void close());
+    backdrop.querySelector("#s-open-cfg")?.addEventListener("click", () => {
+      void api.openConfigFolder();
+    });
 
-  backdrop.querySelector("#s-save")?.addEventListener("click", async () => {
-    const next = structuredClone(config);
-    const cols = parseInt((backdrop.querySelector("#s-cols") as HTMLInputElement).value, 10);
-    const volStep = parseInt((backdrop.querySelector("#s-vol-step") as HTMLInputElement).value, 10);
-    next.columns = Number.isNaN(cols) ? 4 : Math.max(2, Math.min(6, cols));
-    next.volume_step = Number.isNaN(volStep) ? 5 : Math.max(1, Math.min(25, volStep));
-    next.deck_toggle_hotkey = (backdrop.querySelector("#s-deck-hk") as HTMLInputElement).value.trim();
-    next.palette_hotkey = (backdrop.querySelector("#s-pal-hk") as HTMLInputElement).value.trim();
-    next.screenshot_dir = (backdrop.querySelector("#s-ss-dir") as HTMLInputElement).value.trim();
-    next.screenshot_copy_clipboard = (backdrop.querySelector("#s-ss-clip") as HTMLInputElement).checked;
-    next.browser_processes = (backdrop.querySelector("#s-browsers") as HTMLInputElement).value
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const bgColorInput = backdrop.querySelector("#s-bg-color") as HTMLInputElement;
+    backdrop.querySelector("#s-bg-color-reset")?.addEventListener("click", () => {
+      bgColorInput.value = "#0f1117";
+    });
 
-    try {
-      const warnings = await api.saveConfig(next);
-      onSaved(next, warnings);
-      await close();
-    } catch (err) {
-      onSaved(config, [`설정 저장 실패: ${String(err)}`]);
-    }
-  });
+    const dimInput = backdrop.querySelector("#s-bg-dim") as HTMLInputElement;
+    const dimVal = backdrop.querySelector("#s-bg-dim-val") as HTMLSpanElement;
+    dimInput?.addEventListener("input", () => {
+      dimVal.textContent = dimInput.value;
+    });
 
+    const bgFileInput = backdrop.querySelector("#s-bg-file") as HTMLInputElement | null;
+    backdrop.querySelector("#s-pick-bg")?.addEventListener("click", () => {
+      bgFileInput?.click();
+    });
+    bgFileInput?.addEventListener("change", async () => {
+      const file = bgFileInput.files?.[0];
+      if (!file) return;
+      try {
+        draftBgImage = await resizeImageFileToDataUrl(file, 1280);
+        renderSettings();
+      } catch (err) {
+        onSaved(config, [String(err)]);
+      }
+    });
+    backdrop.querySelector("#s-clear-bg")?.addEventListener("click", () => {
+      draftBgImage = null;
+      renderSettings();
+    });
+
+    backdrop.querySelector("#s-save")?.addEventListener("click", async () => {
+      const next = structuredClone(config);
+      const cols = parseInt((backdrop.querySelector("#s-cols") as HTMLInputElement).value, 10);
+      const volStep = parseInt((backdrop.querySelector("#s-vol-step") as HTMLInputElement).value, 10);
+      const dim = parseInt((backdrop.querySelector("#s-bg-dim") as HTMLInputElement).value, 10);
+      next.columns = Number.isNaN(cols) ? 4 : Math.max(2, Math.min(6, cols));
+      next.volume_step = Number.isNaN(volStep) ? 5 : Math.max(1, Math.min(25, volStep));
+      next.background_color = (backdrop.querySelector("#s-bg-color") as HTMLInputElement).value || "#0f1117";
+      next.background_image = draftBgImage;
+      next.background_dim = Number.isNaN(dim) ? 35 : Math.max(0, Math.min(85, dim));
+      next.deck_toggle_hotkey = (backdrop.querySelector("#s-deck-hk") as HTMLInputElement).value.trim();
+      next.palette_hotkey = (backdrop.querySelector("#s-pal-hk") as HTMLInputElement).value.trim();
+      next.screenshot_dir = (backdrop.querySelector("#s-ss-dir") as HTMLInputElement).value.trim();
+      next.screenshot_copy_clipboard = (backdrop.querySelector("#s-ss-clip") as HTMLInputElement).checked;
+      next.browser_processes = (backdrop.querySelector("#s-browsers") as HTMLInputElement).value
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      try {
+        const warnings = await api.saveConfig(next);
+        onSaved(next, warnings);
+        await close();
+      } catch (err) {
+        onSaved(config, [`설정 저장 실패: ${String(err)}`]);
+      }
+    });
+  };
+
+  renderSettings();
   document.body.appendChild(backdrop);
 }
 

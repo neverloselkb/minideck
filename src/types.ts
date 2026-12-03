@@ -69,6 +69,9 @@ export interface AppConfig {
   volume_step: number;
   window_position?: [number, number] | null;
   window_size?: [number, number] | null;
+  background_color: string;
+  background_image?: string | null;
+  background_dim: number;
   tiles: Tile[];
 }
 

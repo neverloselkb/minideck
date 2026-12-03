@@ -132,12 +132,20 @@ body,
 }
 
 .deck-grid {
+  position: relative;
   flex: 1;
   display: grid;
   gap: 8px;
   padding: 10px;
   overflow-y: auto;
   align-content: start;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+.deck-grid.has-bg-image .tile {
+  backdrop-filter: blur(4px);
 }
 
 .tile {

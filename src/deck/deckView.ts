@@ -64,7 +64,21 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
     volIcon.textContent = audioStatus.master_muted || audioStatus.master_volume_percent === 0 ? "🔇" : "🔊";
   };
 
+  const applyDeckBackground = () => {
+    const bgColor = config.background_color || "#0f1117";
+    gridEl.style.backgroundColor = bgColor;
+    if (config.background_image) {
+      const dim = Math.max(0, Math.min(85, config.background_dim ?? 35)) / 100;
+      gridEl.style.backgroundImage = `linear-gradient(rgba(0, 0, 0, ${dim}), rgba(0, 0, 0, ${dim})), url("${config.background_image}")`;
+      gridEl.classList.add("has-bg-image");
+    } else {
+      gridEl.style.backgroundImage = "none";
+      gridEl.classList.remove("has-bg-image");
+    }
+  };
+
   const renderGrid = () => {
+    applyDeckBackground();
     pinBtn.classList.toggle("active", config.always_on_top);
     editBtn.classList.toggle("active", editMode);
     gridEl.style.gridTemplateColumns = `repeat(${Math.max(2, Math.min(6, config.columns))}, minmax(0, 1fr))`;

@@ -210,6 +210,14 @@ fn default_volume_step() -> u8 {
     5
 }
 
+fn default_bg_color() -> String {
+    "#0f1117".to_string()
+}
+
+fn default_bg_dim() -> u8 {
+    35
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppConfig {
     #[serde(default = "default_columns")]
@@ -232,6 +240,12 @@ pub struct AppConfig {
     pub window_position: Option<(i32, i32)>,
     #[serde(default)]
     pub window_size: Option<(u32, u32)>,
+    #[serde(default = "default_bg_color")]
+    pub background_color: String,
+    #[serde(default)]
+    pub background_image: Option<String>,
+    #[serde(default = "default_bg_dim")]
+    pub background_dim: u8,
     #[serde(default = "default_tiles")]
     pub tiles: Vec<Tile>,
 }
@@ -346,6 +360,9 @@ pub fn default_config() -> AppConfig {
         volume_step: default_volume_step(),
         window_position: None,
         window_size: None,
+        background_color: default_bg_color(),
+        background_image: None,
+        background_dim: default_bg_dim(),
         tiles: default_tiles(),
     }
 }
