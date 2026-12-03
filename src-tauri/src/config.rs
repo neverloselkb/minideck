@@ -359,7 +359,13 @@ pub fn load_config_from_path(path: &Path) -> (AppConfig, Option<String>) {
 
     match std::fs::read_to_string(path) {
         Ok(content) => match serde_json::from_str::<AppConfig>(&content) {
-            Ok(cfg) => (cfg, None),
+            Ok(mut cfg) => {
+                if cfg.palette_hotkey.trim().eq_ignore_ascii_case("Alt+Space") {
+                    cfg.palette_hotkey = default_palette_hotkey();
+                    let _ = save_config_to_path(path, &cfg);
+                }
+                (cfg, None)
+            }
             Err(err) => {
                 let backup = path.with_extension("json.bak");
                 let _ = std::fs::copy(path, &backup);
