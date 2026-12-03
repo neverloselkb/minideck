@@ -282,11 +282,15 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
   extBtn.addEventListener("click", async () => {
     const connected = await api.getConnectedBrowsers().catch(() => []);
     await refreshExtensionStatus();
-    if (connected.length > 0) {
-      showToast(`연결된 브라우저: ${connected.join(", ")}`);
-    } else {
-      await api.openExtensionFolder().catch((err) => showToast(String(err), true));
-      showToast("browser-extension 폴더를 열었습니다. 크롬/엣지에 로드해 주세요.");
+    try {
+      await api.openExtensionFolder();
+      if (connected.length > 0) {
+        showToast(`연결됨(${connected.join(", ")}) · 확장 폴더 열림`);
+      } else {
+        showToast("browser-extension 폴더를 열었습니다. 크롬/엣지에 로드해 주세요.");
+      }
+    } catch (err) {
+      showToast(String(err), true);
     }
   });
 
