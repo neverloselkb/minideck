@@ -1,19 +1,29 @@
+use crate::config::AudioDeviceKind;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 #[cfg(windows)]
+use std::ffi::OsStr;
+#[cfg(windows)]
+use std::os::windows::ffi::OsStrExt;
+#[cfg(windows)]
 use windows::{
-    core::{Interface, GUID, PWSTR},
+    core::{Interface, GUID, HRESULT, PCWSTR, PWSTR},
     Win32::{
+        Devices::FunctionDiscovery::PKEY_Device_FriendlyName,
         Foundation::{CloseHandle, RPC_E_CHANGED_MODE},
         Media::Audio::{
-            eCapture, eConsole, eRender, AudioSessionStateExpired,
+            eCapture, eCommunications, eConsole, eMultimedia, eRender, AudioSessionStateExpired,
             Endpoints::IAudioEndpointVolume, IAudioSessionControl2, IAudioSessionManager2,
             IMMDevice, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator,
-            DEVICE_STATE_ACTIVE,
+            DEVICE_STATE_ACTIVE, ERole,
         },
         System::{
-            Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED},
+            Com::{
+                CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+                StructuredStorage::PropVariantToStringAlloc, CLSCTX_ALL, COINIT_MULTITHREADED,
+                STGM_READ,
+            },
             Threading::{
                 OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT,
                 PROCESS_QUERY_LIMITED_INFORMATION,
@@ -21,6 +31,13 @@ use windows::{
         },
     },
 };
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AudioDeviceInfo {
+    pub id: String,
+    pub name: String,
+    pub is_default: bool,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AudioStatus {
@@ -429,6 +446,146 @@ pub fn get_audio_status(browser_processes: &[String]) -> Result<AudioStatus, Str
     }
 }
 
+pub fn resolve_target_device_id<'a>(
+    devices: &'a [AudioDeviceInfo],
+    requested_id: &str,
+    requested_name: Option<&str>,
+) -> Option<&'a AudioDeviceInfo> {
+    let trimmed_id = requested_id.trim();
+    if !trimmed_id.is_empty() {
+        if let Some(found) = devices.iter().find(|d| d.id == trimmed_id) {
+            return Some(found);
+        }
+    }
+    let trimmed_name = requested_name.map(str::trim).filter(|s| !s.is_empty())?;
+    let lower = trimmed_name.to_lowercase();
+    devices
+        .iter()
+        .find(|d| d.name.to_lowercase() == lower)
+        .or_else(|| devices.iter().find(|d| d.name.to_lowercase().contains(&lower)))
+}
+
+#[cfg(windows)]
+const CLSID_POLICY_CONFIG_CLIENT: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
+#[cfg(windows)]
+const IID_POLICY_CONFIG: GUID = GUID::from_u128(0xf8679f50_850a_41cf_9c72_430f290290c8);
+
+#[cfg(windows)]
+fn call_policy_config_set_default(wide_id: &[u16]) -> Result<(), String> {
+    use std::ffi::c_void;
+    use windows::core::IUnknown;
+
+    type SetDefaultEndpointFn =
+        unsafe extern "system" fn(*mut c_void, PCWSTR, ERole) -> HRESULT;
+    type ReleaseFn = unsafe extern "system" fn(*mut c_void) -> u32;
+
+    unsafe {
+        let unk: IUnknown = CoCreateInstance(&CLSID_POLICY_CONFIG_CLIENT, None, CLSCTX_ALL)
+            .map_err(|e| format!("오디오 정책 인터페이스 생성 실패: {}", e))?;
+
+        let mut raw_policy: *mut c_void = std::ptr::null_mut();
+        let qi_hr = unk.query(&IID_POLICY_CONFIG, &mut raw_policy);
+        if qi_hr.is_err() || raw_policy.is_null() {
+            return Err(format!("IPolicyConfig 조회 실패: {}", qi_hr));
+        }
+
+        let vtable = *(raw_policy as *const *const *const c_void);
+        let release_fn: ReleaseFn = std::mem::transmute(*vtable.add(2));
+        let set_default_fn: SetDefaultEndpointFn = std::mem::transmute(*vtable.add(13));
+
+        let mut err_out: Option<String> = None;
+        for role in [eConsole, eMultimedia, eCommunications] {
+            let hr = set_default_fn(raw_policy, PCWSTR(wide_id.as_ptr()), role);
+            if hr.is_err() {
+                err_out = Some(format!("기본 오디오 장치 변경 실패 ({:?}): {}", role, hr));
+                break;
+            }
+        }
+
+        release_fn(raw_policy);
+        if let Some(err) = err_out {
+            return Err(err);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn device_id_string(dev: &IMMDevice) -> Option<String> {
+    unsafe {
+        let pw = dev.GetId().ok()?;
+        let s = pw.to_string().ok();
+        CoTaskMemFree(Some(pw.0 as *const _));
+        s
+    }
+}
+
+#[cfg(windows)]
+fn device_friendly_name(dev: &IMMDevice) -> Option<String> {
+    unsafe {
+        let store = dev.OpenPropertyStore(STGM_READ).ok()?;
+        let prop = store.GetValue(&PKEY_Device_FriendlyName).ok()?;
+        let pw = PropVariantToStringAlloc(&prop).ok()?;
+        let s = pw.to_string().ok();
+        CoTaskMemFree(Some(pw.0 as *const _));
+        s
+    }
+}
+
+#[cfg(windows)]
+pub fn list_audio_devices(kind: AudioDeviceKind) -> Result<Vec<AudioDeviceInfo>, String> {
+    let _com = ComGuard::init()?;
+    let flow = match kind {
+        AudioDeviceKind::Speaker => eRender,
+        AudioDeviceKind::Mic => eCapture,
+    };
+
+    let default_id = unsafe {
+        CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
+            .ok()
+            .and_then(|e| e.GetDefaultAudioEndpoint(flow, eConsole).ok())
+            .and_then(|d| device_id_string(&d))
+    };
+
+    let devices = active_audio_devices(flow)?;
+    let mut out = Vec::new();
+    for dev in &devices {
+        let Some(id) = device_id_string(dev) else {
+            continue;
+        };
+        let name = device_friendly_name(dev).unwrap_or_else(|| id.clone());
+        let is_default = default_id.as_deref() == Some(id.as_str());
+        out.push(AudioDeviceInfo {
+            id,
+            name,
+            is_default,
+        });
+    }
+    out.sort_by(|a, b| b.is_default.cmp(&a.is_default).then_with(|| a.name.cmp(&b.name)));
+    Ok(out)
+}
+
+#[cfg(windows)]
+pub fn set_default_audio_device(
+    kind: AudioDeviceKind,
+    device_id: &str,
+    device_name: Option<&str>,
+) -> Result<String, String> {
+    let devices = list_audio_devices(kind)?;
+    let Some(target) = resolve_target_device_id(&devices, device_id, device_name) else {
+        return Err("선택한 오디오 장치를 찾을 수 없습니다. (연결 상태를 확인해 주세요)".to_string());
+    };
+
+    let _com = ComGuard::init()?;
+    let wide_id: Vec<u16> = OsStr::new(&target.id)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+
+    call_policy_config_set_default(&wide_id)?;
+    Ok(target.name.clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -456,6 +613,31 @@ mod tests {
         assert_eq!(clamp_volume_percent(98, 5), 100);
         assert_eq!(clamp_volume_percent(50, -10), 40);
         assert_eq!(clamp_volume_percent(50, 10), 60);
+    }
+
+    #[test]
+    fn test_resolve_target_device_id_falls_back_to_name() {
+        let devices = vec![
+            AudioDeviceInfo {
+                id: "{id-1}".to_string(),
+                name: "Speakers (Realtek Audio)".to_string(),
+                is_default: true,
+            },
+            AudioDeviceInfo {
+                id: "{id-2}".to_string(),
+                name: "Headset Earphone (Logitech)".to_string(),
+                is_default: false,
+            },
+        ];
+        assert_eq!(
+            resolve_target_device_id(&devices, "{id-2}", None).map(|d| d.id.as_str()),
+            Some("{id-2}")
+        );
+        assert_eq!(
+            resolve_target_device_id(&devices, "{old-id}", Some("Logitech")).map(|d| d.id.as_str()),
+            Some("{id-2}")
+        );
+        assert!(resolve_target_device_id(&devices, "{missing}", Some("None")).is_none());
     }
 
     #[test]

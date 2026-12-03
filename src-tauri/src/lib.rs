@@ -5,10 +5,12 @@ pub mod hotkeys;
 pub mod palette_search;
 pub mod win_focus;
 
-use crate::actions::audio::AudioStatus;
+use crate::actions::audio::{AudioDeviceInfo, AudioStatus};
 use crate::actions::window_switch::RunningWindow;
 use crate::actions::ActionOutcome;
-use crate::config::{AppConfig, load_config_from_path, save_config_to_path, default_config_path};
+use crate::config::{
+    default_config_path, load_config_from_path, save_config_to_path, AppConfig, AudioDeviceKind,
+};
 use crate::palette_search::{PaletteItem, PaletteItemKind};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -262,6 +264,11 @@ fn get_connected_browsers() -> Vec<String> {
 }
 
 #[tauri::command]
+fn list_audio_devices(kind: AudioDeviceKind) -> Result<Vec<AudioDeviceInfo>, String> {
+    actions::audio::list_audio_devices(kind)
+}
+
+#[tauri::command]
 fn open_extension_folder() -> Result<(), String> {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
@@ -429,6 +436,7 @@ pub fn run() {
             set_always_on_top,
             open_config_folder,
             get_connected_browsers,
+            list_audio_devices,
             open_extension_folder,
         ])
         .run(tauri::generate_context!())

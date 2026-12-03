@@ -2,6 +2,8 @@ import { api } from "../api";
 import type {
   ActionConfig,
   AppConfig,
+  AudioDeviceInfo,
+  AudioDeviceKind,
   CommandShell,
   ScreenshotTarget,
   SystemPowerAction,
@@ -22,6 +24,7 @@ const ACTION_GROUPS: ActionOptionGroup[] = [
       { type: "media_next", label: "다음 곡 (Next Track)" },
       { type: "media_prev", label: "이전 곡 (Prev Track)" },
       { type: "mic_mute", label: "마이크 음소거 토글" },
+      { type: "set_audio_device", label: "스피커 / 마이크 장치 선택 (기본 장치 전환)" },
       { type: "volume_delta", label: "볼륨 조절 (+/-)" },
       { type: "set_volume", label: "볼륨 프리셋 (지정 %로 설정)" },
       { type: "master_mute", label: "시스템 전체 음소거" },
@@ -85,6 +88,8 @@ function defaultActionForType(type: ActionConfig["type"]): ActionConfig {
       return { type: "master_mute" };
     case "mic_mute":
       return { type: "mic_mute" };
+    case "set_audio_device":
+      return { type: "set_audio_device", kind: "speaker", device_id: "", device_name: null };
     case "app_mute":
       return { type: "app_mute", process_name: "Discord.exe" };
     case "send_hotkey":
@@ -138,7 +143,16 @@ function buildActionOptionsHtml(
     .join("");
 }
 
-function renderActionFieldsHtml(action: ActionConfig, prefix: string): string {
+interface DeviceLists {
+  speaker: AudioDeviceInfo[];
+  mic: AudioDeviceInfo[];
+}
+
+function renderActionFieldsHtml(
+  action: ActionConfig,
+  prefix: string,
+  devices: DeviceLists
+): string {
   const browserSelect = (id: string, cur: string) => `
     <select id="${id}">
       <option value="" ${cur === "" ? "selected" : ""}>전체 / 기본 브라우저</option>
@@ -181,6 +195,33 @@ function renderActionFieldsHtml(action: ActionConfig, prefix: string): string {
           <label>목표 볼륨 (0 ~ 100%)</label>
           <input id="${prefix}percent" type="number" min="0" max="100" value="${action.percent}" />
         </div>`;
+    case "set_audio_device": {
+      const list = action.kind === "mic" ? devices.mic : devices.speaker;
+      const curId = action.device_id || (list[0]?.id ?? "");
+      const opts =
+        list.length > 0
+          ? list
+              .map(
+                (d) =>
+                  `<option value="${escapeAttr(d.id)}" data-name="${escapeAttr(d.name)}" ${
+                    d.id === curId ? "selected" : ""
+                  }>${escapeHtml(d.name)}${d.is_default ? " ★(현재 기본)" : ""}</option>`
+              )
+              .join("")
+          : `<option value="">연결된 장치가 없습니다</option>`;
+      return `
+        <div class="field">
+          <label>장치 종류</label>
+          <select id="${prefix}dev-kind" class="audio-kind-select" data-prefix="${prefix}">
+            <option value="speaker" ${action.kind === "speaker" ? "selected" : ""}>🔊 스피커 (출력 장치)</option>
+            <option value="mic" ${action.kind === "mic" ? "selected" : ""}>🎙️ 마이크 (입력 장치)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>활성화할 장치 선택</label>
+          <select id="${prefix}dev-id">${opts}</select>
+        </div>`;
+    }
     case "app_mute":
       return `
         <div class="field">
@@ -310,6 +351,14 @@ function readActionFieldsFromDom(
       action.percent = Number.isNaN(n) ? 50 : Math.max(0, Math.min(100, n));
       break;
     }
+    case "set_audio_device": {
+      action.kind = (val("dev-kind") as AudioDeviceKind) || "speaker";
+      const sel = root.querySelector(`#${prefix}dev-id`) as HTMLSelectElement | null;
+      action.device_id = sel?.value ?? "";
+      const selectedOpt = sel?.selectedOptions?.[0];
+      action.device_name = selectedOpt?.dataset.name || null;
+      break;
+    }
     case "app_mute":
       action.process_name = val("app-proc").trim();
       break;
@@ -360,6 +409,12 @@ export async function openTileEditorModal(
   modalOpen = true;
   await api.setDeckInteractive(true);
 
+  const [speakers, mics] = await Promise.all([
+    api.listAudioDevices("speaker").catch(() => []),
+    api.listAudioDevices("mic").catch(() => []),
+  ]);
+  const devices: DeviceLists = { speaker: speakers, mic: mics };
+
   const isEdit = tileIndex !== null;
   const existing = isEdit ? config.tiles[tileIndex] : null;
   const draft: Tile = existing
@@ -408,13 +463,13 @@ export async function openTileEditorModal(
                   }
                   <button type="button" class="icon-btn step-del" data-step="${idx}" title="단계 삭제">✕</button>
                 </div>
-                ${renderActionFieldsHtml(step.action, `s${idx}-`)}
+                ${renderActionFieldsHtml(step.action, `s${idx}-`, devices)}
               </div>`
               )
               .join("")}
           </div>
         </div>`
-        : renderActionFieldsHtml(draft.action, "f-");
+        : renderActionFieldsHtml(draft.action, "f-", devices);
 
     backdrop.innerHTML = `
       <div class="modal-card">
@@ -497,6 +552,30 @@ export async function openTileEditorModal(
       const nextType = (e.target as HTMLSelectElement).value as ActionConfig["type"];
       draft.action = defaultActionForType(nextType);
       render();
+    });
+
+    backdrop.querySelectorAll<HTMLSelectElement>(".audio-kind-select").forEach((sel) => {
+      sel.addEventListener("change", () => {
+        syncCommonFields();
+        const prefix = sel.dataset.prefix ?? "";
+        const nextKind = sel.value as AudioDeviceKind;
+        const list = nextKind === "mic" ? devices.mic : devices.speaker;
+        const first = list[0];
+        if (prefix === "f-" && draft.action.type === "set_audio_device") {
+          draft.action.kind = nextKind;
+          draft.action.device_id = first?.id ?? "";
+          draft.action.device_name = first?.name ?? null;
+        } else if (prefix.startsWith("s") && draft.action.type === "multi_action") {
+          const idx = parseInt(prefix.slice(1), 10);
+          const step = draft.action.steps[idx];
+          if (step && step.action.type === "set_audio_device") {
+            step.action.kind = nextKind;
+            step.action.device_id = first?.id ?? "";
+            step.action.device_name = first?.name ?? null;
+          }
+        }
+        render();
+      });
     });
 
     if (draft.action.type === "multi_action") {

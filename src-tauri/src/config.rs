@@ -30,6 +30,19 @@ impl Default for CommandShell {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum AudioDeviceKind {
+    Speaker,
+    Mic,
+}
+
+impl Default for AudioDeviceKind {
+    fn default() -> Self {
+        Self::Speaker
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SystemPowerAction {
     Lock,
     MonitorOff,
@@ -68,6 +81,13 @@ pub enum ActionConfig {
     },
     MasterMute,
     MicMute,
+    SetAudioDevice {
+        #[serde(default)]
+        kind: AudioDeviceKind,
+        device_id: String,
+        #[serde(default)]
+        device_name: Option<String>,
+    },
     AppMute {
         process_name: String,
     },

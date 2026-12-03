@@ -1,6 +1,13 @@
 export type ScreenshotTarget = "primary" | "active" | "all";
 export type CommandShell = "cmd" | "power_shell";
 export type SystemPowerAction = "lock" | "monitor_off" | "sleep";
+export type AudioDeviceKind = "speaker" | "mic";
+
+export interface AudioDeviceInfo {
+  id: string;
+  name: string;
+  is_default: boolean;
+}
 
 export interface MultiActionStep {
   action: ActionConfig;
@@ -16,6 +23,12 @@ export type ActionConfig =
   | { type: "set_volume"; percent: number }
   | { type: "master_mute" }
   | { type: "mic_mute" }
+  | {
+      type: "set_audio_device";
+      kind: AudioDeviceKind;
+      device_id: string;
+      device_name?: string | null;
+    }
   | { type: "app_mute"; process_name: string }
   | { type: "send_hotkey"; keys: string }
   | { type: "paste_text"; text: string; press_enter: boolean }

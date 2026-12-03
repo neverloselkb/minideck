@@ -243,6 +243,33 @@ fn execute_action_with_depth(action: &ActionConfig, cfg: &AppConfig, depth: u8) 
                 audio_status: None,
             },
         },
+        ActionConfig::SetAudioDevice {
+            kind,
+            device_id,
+            device_name,
+        } => match audio::set_default_audio_device(
+            kind.clone(),
+            device_id,
+            device_name.as_deref(),
+        ) {
+            Ok(name) => ActionOutcome {
+                ok: true,
+                message: format!(
+                    "{} 전환: {}",
+                    match kind {
+                        crate::config::AudioDeviceKind::Speaker => "스피커",
+                        crate::config::AudioDeviceKind::Mic => "마이크",
+                    },
+                    name
+                ),
+                audio_status: audio::get_audio_status(&cfg.browser_processes).ok(),
+            },
+            Err(e) => ActionOutcome {
+                ok: false,
+                message: e,
+                audio_status: None,
+            },
+        },
         ActionConfig::AppMute { process_name } => {
             let trimmed = process_name.trim();
             if trimmed.is_empty() {

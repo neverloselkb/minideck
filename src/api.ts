@@ -3,6 +3,8 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   ActionOutcome,
   AppConfig,
+  AudioDeviceInfo,
+  AudioDeviceKind,
   AudioStatus,
   PaletteItem,
   RunningWindow,
@@ -31,6 +33,8 @@ export const api = {
     invoke<void>("set_always_on_top", { enabled }),
   openConfigFolder: () => invoke<void>("open_config_folder"),
   getConnectedBrowsers: () => invoke<string[]>("get_connected_browsers"),
+  listAudioDevices: (kind: AudioDeviceKind) =>
+    invoke<AudioDeviceInfo[]>("list_audio_devices", { kind }),
   openExtensionFolder: () => invoke<void>("open_extension_folder"),
 
   onActionExecuted: (cb: (outcome: ActionOutcome) => void): Promise<UnlistenFn> =>
