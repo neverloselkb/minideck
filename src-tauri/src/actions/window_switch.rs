@@ -104,12 +104,15 @@ unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL 
         return BOOL(1);
     }
     let title = String::from_utf16_lossy(&title_buf[..copied as usize]);
-    if title.trim().is_empty() || title == "MiniDeck" || title == "MiniDeck Command Palette" {
+    if title.trim().is_empty() {
         return BOOL(1);
     }
 
     let mut pid: u32 = 0;
     GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    if pid == std::process::id() {
+        return BOOL(1);
+    }
     let process_name = process_name_for_pid(pid).unwrap_or_default();
     if process_name.is_empty() {
         return BOOL(1);

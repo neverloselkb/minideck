@@ -280,24 +280,82 @@ fn list_audio_devices(kind: AudioDeviceKind) -> Result<Vec<AudioDeviceInfo>, Str
     actions::audio::list_audio_devices(kind)
 }
 
+const EXT_MANIFEST: &str = include_str!("../../browser-extension/manifest.json");
+const EXT_BACKGROUND: &str = include_str!("../../browser-extension/background.js");
+const EXT_README: &str = include_str!("../../browser-extension/설치방법.txt");
+
+#[cfg(windows)]
+fn acquire_single_instance_mutex() -> Option<windows::Win32::Foundation::HANDLE> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows::{
+        core::PCWSTR,
+        Win32::{
+            Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS},
+            System::Threading::CreateMutexW,
+            UI::WindowsAndMessaging::{FindWindowW, ShowWindow, SW_SHOWNA},
+        },
+    };
+
+    let name: Vec<u16> = OsStr::new("Local\\MiniDeck_SingleInstance_Mutex")
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        let handle = CreateMutexW(None, false, PCWSTR(name.as_ptr())).ok()?;
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            let _ = CloseHandle(handle);
+            let title: Vec<u16> = OsStr::new("MiniDeck")
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            if let Ok(hwnd) = FindWindowW(PCWSTR::null(), PCWSTR(title.as_ptr())) {
+                if !hwnd.0.is_null() {
+                    let _ = ShowWindow(hwnd, SW_SHOWNA);
+                }
+            }
+            return None;
+        }
+        Some(handle)
+    }
+}
+
 #[tauri::command]
-fn open_extension_folder() -> Result<(), String> {
+fn open_extension_folder(state: State<AppState>) -> Result<(), String> {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             let sibling = dir.join("browser-extension");
-            if sibling.exists() {
+            if sibling.join("manifest.json").exists() {
                 return actions::screenshot::open_folder(&sibling.to_string_lossy());
             }
         }
     }
-    let fallback = PathBuf::from(r"F:\minideck\browser-extension");
-    if fallback.exists() {
-        return actions::screenshot::open_folder(&fallback.to_string_lossy());
-    }
-    Err("browser-extension 폴더를 찾을 수 없습니다.".to_string())
+
+    let base_dir = state
+        .config_path
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."));
+    let ext_dir = base_dir.join("browser-extension");
+    std::fs::create_dir_all(&ext_dir)
+        .map_err(|e| format!("확장프로그램 폴더 생성 실패: {}", e))?;
+    std::fs::write(ext_dir.join("manifest.json"), EXT_MANIFEST)
+        .map_err(|e| format!("manifest.json 추출 실패: {}", e))?;
+    std::fs::write(ext_dir.join("background.js"), EXT_BACKGROUND)
+        .map_err(|e| format!("background.js 추출 실패: {}", e))?;
+    std::fs::write(ext_dir.join("설치방법.txt"), EXT_README)
+        .map_err(|e| format!("설치방법.txt 추출 실패: {}", e))?;
+
+    actions::screenshot::open_folder(&ext_dir.to_string_lossy())
 }
 
 pub fn run() {
+    #[cfg(windows)]
+    let _single_instance = match acquire_single_instance_mutex() {
+        Some(h) => h,
+        None => return,
+    };
+
     let config_path = default_config_path();
     let (initial_cfg, load_warning) = load_config_from_path(&config_path);
     let mut warnings = Vec::new();
@@ -361,22 +419,25 @@ pub fn run() {
 
             // Configure deck window
             if let Some(deck) = app.get_webview_window("deck") {
+                let monitors: Vec<(i32, i32, u32, u32)> = deck
+                    .available_monitors()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|m| {
+                        let p = m.position();
+                        let s = m.size();
+                        (p.x, p.y, s.width, s.height)
+                    })
+                    .collect();
+
                 if let Some((w, h)) = initial_cfg.window_size {
-                    if w >= 260 && h >= 200 {
-                        let _ = deck.set_size(PhysicalSize::new(w, h));
-                    }
+                    let max_w = monitors.iter().map(|m| m.2).max().unwrap_or(1920).saturating_sub(40).max(260);
+                    let max_h = monitors.iter().map(|m| m.3).max().unwrap_or(1080).saturating_sub(40).max(200);
+                    let safe_w = w.clamp(260, max_w);
+                    let safe_h = h.clamp(200, max_h);
+                    let _ = deck.set_size(PhysicalSize::new(safe_w, safe_h));
                 }
                 if let Some((x, y)) = initial_cfg.window_position {
-                    let monitors: Vec<(i32, i32, u32, u32)> = deck
-                        .available_monitors()
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(|m| {
-                            let p = m.position();
-                            let s = m.size();
-                            (p.x, p.y, s.width, s.height)
-                        })
-                        .collect();
                     if win_focus::is_position_on_any_monitor(x, y, &monitors) {
                         let _ = deck.set_position(PhysicalPosition::new(x, y));
                     }
