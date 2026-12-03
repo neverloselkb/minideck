@@ -7,6 +7,7 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
   let audioStatus: AudioStatus | null = await api.getAudioStatus().catch(() => null);
   let toastTimer: number | null = null;
   let editMode = false;
+  let dragFromIdx: number | null = null;
 
   root.innerHTML = `
     <div class="deck-shell">
@@ -81,7 +82,55 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
       } else {
         btn.style.background = tile.color || "#232836";
       }
-      btn.title = editMode ? `${tile.label} (클릭하여 편집)` : tile.label;
+      btn.title = editMode ? `${tile.label} (클릭: 편집 · 드래그: 위치 이동)` : tile.label;
+      btn.draggable = editMode;
+
+      if (editMode) {
+        btn.addEventListener("dragstart", (e) => {
+          dragFromIdx = idx;
+          btn.classList.add("dragging");
+          if (e.dataTransfer) {
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/plain", String(idx));
+          }
+        });
+
+        btn.addEventListener("dragover", (e) => {
+          if (dragFromIdx === null || dragFromIdx === idx) return;
+          e.preventDefault();
+          if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+          btn.classList.add("drag-over");
+        });
+
+        btn.addEventListener("dragleave", () => {
+          btn.classList.remove("drag-over");
+        });
+
+        btn.addEventListener("drop", async (e) => {
+          e.preventDefault();
+          btn.classList.remove("drag-over");
+          if (dragFromIdx === null || dragFromIdx === idx) return;
+          const from = dragFromIdx;
+          dragFromIdx = null;
+          const next = structuredClone(config);
+          const [moved] = next.tiles.splice(from, 1);
+          next.tiles.splice(idx, 0, moved);
+          config = next;
+          renderGrid();
+          try {
+            await api.saveConfig(next);
+            showToast("버튼 위치 저장됨");
+          } catch (err) {
+            showToast(`위치 저장 실패: ${String(err)}`, true);
+          }
+        });
+
+        btn.addEventListener("dragend", () => {
+          dragFromIdx = null;
+          btn.classList.remove("dragging");
+          gridEl.querySelectorAll(".drag-over").forEach((el) => el.classList.remove("drag-over"));
+        });
+      }
 
       let badgeHtml = "";
       if (tile.action.type === "browser_mute") {
@@ -171,7 +220,7 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
   editBtn.addEventListener("click", () => {
     editMode = !editMode;
     renderGrid();
-    showToast(editMode ? "편집 모드 켜짐 (타일을 클릭해 수정)" : "편집 모드 꺼짐");
+    showToast(editMode ? "편집 모드 켜짐 (클릭: 수정 · 드래그: 이동)" : "편집 모드 꺼짐");
   });
 
   extBtn.addEventListener("click", async () => {

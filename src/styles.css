@@ -170,6 +170,18 @@ body,
 
 .tile.editing {
   border: 1px dashed rgba(124, 127, 245, 0.85);
+  cursor: grab;
+}
+
+.tile.dragging {
+  opacity: 0.4;
+  transform: scale(0.95);
+  cursor: grabbing;
+}
+
+.tile.drag-over {
+  border: 2px solid var(--accent) !important;
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.35);
 }
 
 .tile.has-image {
