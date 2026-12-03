@@ -23,7 +23,9 @@
         "decorations": false,
         "transparent": false,
         "alwaysOnTop": false,
-        "visible": true
+        "visible": true,
+        "browserExtensionsEnabled": false,
+        "additionalBrowserArgs": "--disable-extensions --disable-plugins"
       },
       {
         "label": "palette",
@@ -37,7 +39,9 @@
         "alwaysOnTop": true,
         "center": true,
         "skipTaskbar": true,
-        "visible": false
+        "visible": false,
+        "browserExtensionsEnabled": false,
+        "additionalBrowserArgs": "--disable-extensions --disable-plugins"
       }
     ],
     "security": {

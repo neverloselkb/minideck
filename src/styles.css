@@ -168,6 +168,10 @@ body,
   transform: scale(0.95);
 }
 
+.tile.editing {
+  border: 1px dashed rgba(124, 127, 245, 0.85);
+}
+
 .tile-icon {
   font-size: 22px;
   line-height: 1;

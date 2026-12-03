@@ -6,6 +6,7 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
   let config: AppConfig = await api.getConfig();
   let audioStatus: AudioStatus | null = await api.getAudioStatus().catch(() => null);
   let toastTimer: number | null = null;
+  let editMode = false;
 
   root.innerHTML = `
     <div class="deck-shell">
@@ -15,6 +16,7 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
           <span data-tauri-drag-region>MiniDeck</span>
         </div>
         <div class="topbar-actions">
+          <button class="icon-btn" id="btn-edit" title="타일 편집 모드 (켜고 타일 클릭 시 편집)">✏️</button>
           <button class="icon-btn" id="btn-ext" title="브라우저 확장프로그램 연결 상태 (클릭 시 폴더 열기)">🧩</button>
           <button class="icon-btn" id="btn-pin" title="항상 위 고정">📌</button>
           <button class="icon-btn" id="btn-settings" title="설정">⚙️</button>
@@ -34,6 +36,7 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
   `;
 
   const gridEl = root.querySelector("#deck-grid") as HTMLDivElement;
+  const editBtn = root.querySelector("#btn-edit") as HTMLButtonElement;
   const extBtn = root.querySelector("#btn-ext") as HTMLButtonElement;
   const pinBtn = root.querySelector("#btn-pin") as HTMLButtonElement;
   const settingsBtn = root.querySelector("#btn-settings") as HTMLButtonElement;
@@ -62,14 +65,15 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
 
   const renderGrid = () => {
     pinBtn.classList.toggle("active", config.always_on_top);
+    editBtn.classList.toggle("active", editMode);
     gridEl.style.gridTemplateColumns = `repeat(${Math.max(2, Math.min(6, config.columns))}, minmax(0, 1fr))`;
     gridEl.innerHTML = "";
 
     config.tiles.forEach((tile, idx) => {
       const btn = document.createElement("button");
-      btn.className = "tile";
+      btn.className = editMode ? "tile editing" : "tile";
       btn.style.background = tile.color || "#232836";
-      btn.title = `${tile.label} · 우클릭으로 편집`;
+      btn.title = editMode ? `${tile.label} (클릭하여 편집)` : tile.label;
 
       let badgeHtml = "";
       if (tile.action.type === "browser_mute") {
@@ -95,6 +99,18 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
       `;
 
       btn.addEventListener("click", async () => {
+        if (editMode) {
+          void openTileEditorModal(config, idx, (updated, warnings) => {
+            config = updated;
+            renderGrid();
+            if (warnings.length > 0) {
+              showToast(warnings[0], true);
+            } else {
+              showToast("타일 저장됨");
+            }
+          });
+          return;
+        }
         btn.classList.add("pressed");
         window.setTimeout(() => btn.classList.remove("pressed"), 110);
         try {
@@ -108,19 +124,6 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
         } catch (err) {
           showToast(String(err), true);
         }
-      });
-
-      btn.addEventListener("contextmenu", (e) => {
-        e.preventDefault();
-        void openTileEditorModal(config, idx, (updated, warnings) => {
-          config = updated;
-          renderGrid();
-          if (warnings.length > 0) {
-            showToast(warnings[0], true);
-          } else {
-            showToast("타일 저장됨");
-          }
-        });
       });
 
       gridEl.appendChild(btn);
@@ -156,6 +159,12 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
       extBtn.title = "브라우저 확장프로그램 미연결 — 클릭해서 browser-extension 폴더 열기";
     }
   };
+
+  editBtn.addEventListener("click", () => {
+    editMode = !editMode;
+    renderGrid();
+    showToast(editMode ? "편집 모드 켜짐 (타일을 클릭해 수정)" : "편집 모드 꺼짐");
+  });
 
   extBtn.addEventListener("click", async () => {
     const connected = await api.getConnectedBrowsers().catch(() => []);
