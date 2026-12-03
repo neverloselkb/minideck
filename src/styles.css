@@ -222,11 +222,17 @@ body,
   display: none;
 }
 
-.tile.has-image .tile-label,
-.tile.has-image .tile-badge {
+.tile.has-image .tile-label {
   position: relative;
   z-index: 1;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+
+.tile.has-image .tile-badge {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  z-index: 2;
 }
 
 .emoji-picker {
