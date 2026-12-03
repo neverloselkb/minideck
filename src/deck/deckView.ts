@@ -7,7 +7,7 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
   let audioStatus: AudioStatus | null = await api.getAudioStatus().catch(() => null);
   let toastTimer: number | null = null;
   let editMode = false;
-  let dragFromIdx: number | null = null;
+  let suppressNextClick = false;
 
   root.innerHTML = `
     <div class="deck-shell">
@@ -82,53 +82,86 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
       } else {
         btn.style.background = tile.color || "#232836";
       }
+      btn.dataset.tileIdx = String(idx);
       btn.title = editMode ? `${tile.label} (클릭: 편집 · 드래그: 위치 이동)` : tile.label;
-      btn.draggable = editMode;
 
       if (editMode) {
-        btn.addEventListener("dragstart", (e) => {
-          dragFromIdx = idx;
-          btn.classList.add("dragging");
-          if (e.dataTransfer) {
-            e.dataTransfer.effectAllowed = "move";
-            e.dataTransfer.setData("text/plain", String(idx));
-          }
-        });
+        btn.addEventListener("pointerdown", (e) => {
+          if (e.button !== 0) return;
+          const startX = e.clientX;
+          const startY = e.clientY;
+          const rect = btn.getBoundingClientRect();
+          const offsetX = startX - rect.left;
+          const offsetY = startY - rect.top;
+          let dragging = false;
+          let ghost: HTMLElement | null = null;
+          let overIdx: number | null = null;
 
-        btn.addEventListener("dragover", (e) => {
-          if (dragFromIdx === null || dragFromIdx === idx) return;
-          e.preventDefault();
-          if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-          btn.classList.add("drag-over");
-        });
+          const clearOver = () => {
+            gridEl.querySelectorAll(".drag-over").forEach((el) => el.classList.remove("drag-over"));
+          };
 
-        btn.addEventListener("dragleave", () => {
-          btn.classList.remove("drag-over");
-        });
+          const onMove = (ev: PointerEvent) => {
+            const dx = ev.clientX - startX;
+            const dy = ev.clientY - startY;
+            if (!dragging && Math.hypot(dx, dy) >= 6) {
+              dragging = true;
+              suppressNextClick = true;
+              btn.classList.add("dragging");
+              ghost = btn.cloneNode(true) as HTMLElement;
+              ghost.className = `${btn.className.replace("dragging", "")} drag-ghost`;
+              ghost.style.width = `${rect.width}px`;
+              ghost.style.height = `${rect.height}px`;
+              document.body.appendChild(ghost);
+            }
+            if (!dragging || !ghost) return;
+            ghost.style.left = `${ev.clientX - offsetX}px`;
+            ghost.style.top = `${ev.clientY - offsetY}px`;
 
-        btn.addEventListener("drop", async (e) => {
-          e.preventDefault();
-          btn.classList.remove("drag-over");
-          if (dragFromIdx === null || dragFromIdx === idx) return;
-          const from = dragFromIdx;
-          dragFromIdx = null;
-          const next = structuredClone(config);
-          const [moved] = next.tiles.splice(from, 1);
-          next.tiles.splice(idx, 0, moved);
-          config = next;
-          renderGrid();
-          try {
-            await api.saveConfig(next);
-            showToast("버튼 위치 저장됨");
-          } catch (err) {
-            showToast(`위치 저장 실패: ${String(err)}`, true);
-          }
-        });
+            clearOver();
+            const hit = document.elementFromPoint(ev.clientX, ev.clientY)?.closest(".tile[data-tile-idx]") as HTMLElement | null;
+            const hitIdx = hit ? parseInt(hit.dataset.tileIdx ?? "", 10) : NaN;
+            if (!Number.isNaN(hitIdx) && hitIdx !== idx && hit) {
+              overIdx = hitIdx;
+              hit.classList.add("drag-over");
+            } else {
+              overIdx = null;
+            }
+          };
 
-        btn.addEventListener("dragend", () => {
-          dragFromIdx = null;
-          btn.classList.remove("dragging");
-          gridEl.querySelectorAll(".drag-over").forEach((el) => el.classList.remove("drag-over"));
+          const onUp = async () => {
+            window.removeEventListener("pointermove", onMove, true);
+            window.removeEventListener("pointerup", onUp, true);
+            window.removeEventListener("pointercancel", onUp, true);
+            clearOver();
+            btn.classList.remove("dragging");
+            ghost?.remove();
+            ghost = null;
+
+            if (dragging && overIdx !== null && overIdx !== idx) {
+              const targetIdx = overIdx;
+              const next = structuredClone(config);
+              const [moved] = next.tiles.splice(idx, 1);
+              next.tiles.splice(targetIdx, 0, moved);
+              config = next;
+              renderGrid();
+              try {
+                await api.saveConfig(next);
+                showToast("버튼 위치 저장됨");
+              } catch (err) {
+                showToast(`위치 저장 실패: ${String(err)}`, true);
+              }
+            }
+            if (dragging) {
+              window.setTimeout(() => {
+                suppressNextClick = false;
+              }, 50);
+            }
+          };
+
+          window.addEventListener("pointermove", onMove, true);
+          window.addEventListener("pointerup", onUp, true);
+          window.addEventListener("pointercancel", onUp, true);
         });
       }
 
@@ -156,6 +189,10 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
       `;
 
       btn.addEventListener("click", async () => {
+        if (suppressNextClick) {
+          suppressNextClick = false;
+          return;
+        }
         if (editMode) {
           void openTileEditorModal(config, idx, (updated, warnings) => {
             config = updated;

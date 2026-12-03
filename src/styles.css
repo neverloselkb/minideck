@@ -184,6 +184,16 @@ body,
   box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.35);
 }
 
+.drag-ghost {
+  position: fixed;
+  pointer-events: none;
+  z-index: 200;
+  opacity: 0.88;
+  transform: scale(1.04);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+  border: 2px solid var(--accent) !important;
+}
+
 .tile.has-image {
   background-size: cover !important;
   background-position: center !important;
