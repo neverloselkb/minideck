@@ -590,9 +590,9 @@ export async function openTileEditorModal(
     `;
 
     const syncCommonFields = () => {
-      draft.label =
-        (backdrop.querySelector("#f-label") as HTMLInputElement).value.trim() ||
-        "버튼";
+      draft.label = (
+        backdrop.querySelector("#f-label") as HTMLInputElement
+      ).value.trim();
       draft.icon =
         (backdrop.querySelector("#f-icon") as HTMLInputElement).value.trim() ||
         "⚡";

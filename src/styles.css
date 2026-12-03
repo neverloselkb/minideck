@@ -218,6 +218,10 @@ body,
   pointer-events: none;
 }
 
+.tile.has-image.no-label::before {
+  display: none;
+}
+
 .tile.has-image .tile-label,
 .tile.has-image .tile-badge {
   position: relative;

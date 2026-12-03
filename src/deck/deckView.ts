@@ -89,6 +89,7 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
       const classes = ["tile"];
       if (editMode) classes.push("editing");
       if (tile.icon_image) classes.push("has-image");
+      if (!tile.label.trim()) classes.push("no-label");
       btn.className = classes.join(" ");
       if (tile.icon_image) {
         btn.style.backgroundColor = tile.color || "#232836";
@@ -196,10 +197,13 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
         }
       }
 
+      const labelHtml = tile.label.trim()
+        ? `<span class="tile-label">${escapeHtml(tile.label)}</span>`
+        : "";
       btn.innerHTML = `
         ${badgeHtml}
         ${tile.icon_image ? "" : `<span class="tile-icon">${escapeHtml(tile.icon)}</span>`}
-        <span class="tile-label">${escapeHtml(tile.label)}</span>
+        ${labelHtml}
       `;
 
       btn.addEventListener("click", async () => {
