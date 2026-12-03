@@ -253,27 +253,27 @@ pub struct AppConfig {
 fn default_tiles() -> Vec<Tile> {
     vec![
         Tile {
-            id: "browser-mute".to_string(),
-            label: "방송 음소거".to_string(),
+            id: "youtube-mute".to_string(),
+            label: "YouTube 음소거".to_string(),
             icon: "🔇".to_string(),
             icon_image: None,
             color: "#3b2232".to_string(),
             hotkey: None,
             action: ActionConfig::BrowserMute {
                 browser: None,
-                site: None,
+                site: Some("youtube.com".to_string()),
             },
         },
         Tile {
-            id: "media-play-pause".to_string(),
-            label: "재생 / 정지".to_string(),
+            id: "youtube-play-pause".to_string(),
+            label: "YouTube 재생".to_string(),
             icon: "⏯️".to_string(),
             icon_image: None,
             color: "#1e3246".to_string(),
             hotkey: None,
             action: ActionConfig::MediaPlayPause {
                 browser: None,
-                site: None,
+                site: Some("youtube.com".to_string()),
             },
         },
         Tile {
@@ -313,30 +313,6 @@ fn default_tiles() -> Vec<Tile> {
             color: "#2c2b22".to_string(),
             hotkey: None,
             action: ActionConfig::OpenScreenshotFolder,
-        },
-        Tile {
-            id: "switch-browser".to_string(),
-            label: "브라우저 전환".to_string(),
-            icon: "🌐".to_string(),
-            icon_image: None,
-            color: "#252940".to_string(),
-            hotkey: None,
-            action: ActionConfig::SwitchWindow {
-                process_name: Some("chrome.exe".to_string()),
-                title_contains: None,
-            },
-        },
-        Tile {
-            id: "launch-notepad".to_string(),
-            label: "메모장 실행".to_string(),
-            icon: "📝".to_string(),
-            icon_image: None,
-            color: "#2a2638".to_string(),
-            hotkey: None,
-            action: ActionConfig::Launch {
-                target: "notepad.exe".to_string(),
-                args: None,
-            },
         },
     ]
 }
