@@ -2,6 +2,12 @@ export type ScreenshotTarget = "primary" | "active" | "all";
 export type CommandShell = "cmd" | "power_shell";
 export type SystemPowerAction = "lock" | "monitor_off" | "sleep";
 export type AudioDeviceKind = "speaker" | "mic";
+export type ThemeId = "obsidian" | "midnight" | "graphite" | "frosted" | "sakura" | "emerald";
+export type TileStyle = "keycap" | "glass" | "neon" | "flat";
+export type PressEffect = "ripple" | "glow" | "tactile" | "minimal";
+export type ClickSound = "none" | "soft" | "mechanical";
+export type LayoutOrientation = "horizontal" | "vertical";
+export type CloseBehavior = "ask" | "minimize" | "exit";
 
 export interface AudioDeviceInfo {
   id: string;
@@ -53,6 +59,7 @@ export interface Tile {
   label: string;
   icon: string;
   icon_image?: string | null;
+  icon_image_scale?: number;
   color: string;
   hotkey?: string | null;
   action: ActionConfig;
@@ -72,6 +79,13 @@ export interface AppConfig {
   background_color: string;
   background_image?: string | null;
   background_dim: number;
+  theme: ThemeId;
+  tile_style: TileStyle;
+  press_effect: PressEffect;
+  click_sound: ClickSound;
+  tile_radius: number;
+  layout_orientation: LayoutOrientation;
+  close_behavior: CloseBehavior;
   tiles: Tile[];
 }
 

@@ -108,7 +108,7 @@ fn bridge() -> Arc<BridgeState> {
         .clone()
 }
 
-pub fn start_server() {
+pub fn start_server(app: tauri::AppHandle) {
     let state = bridge();
     thread::spawn(move || {
         let Ok(listener) = TcpListener::bind(("127.0.0.1", BRIDGE_PORT)) else {
@@ -117,7 +117,8 @@ pub fn start_server() {
         for incoming in listener.incoming() {
             if let Ok(stream) = incoming {
                 let st = state.clone();
-                thread::spawn(move || handle_connection(stream, st));
+                let app_handle = app.clone();
+                thread::spawn(move || handle_connection(stream, st, app_handle));
             }
         }
     });
@@ -200,7 +201,7 @@ pub fn send_command(
     result
 }
 
-fn handle_connection(mut stream: TcpStream, state: Arc<BridgeState>) {
+fn handle_connection(mut stream: TcpStream, state: Arc<BridgeState>, app: tauri::AppHandle) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let Ok(cloned) = stream.try_clone() else {
         return;
@@ -288,6 +289,13 @@ fn handle_connection(mut stream: TcpStream, state: Arc<BridgeState>) {
             "HTTP/1.1 200 OK\r\n{}Content-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{{\"ok\":true}}",
             cors_header
         );
+        let _ = stream.write_all(resp.as_bytes());
+        return;
+    }
+
+    if method == "GET" && path == "/show" && origin.is_none() {
+        crate::hotkeys::show_deck_window(&app);
+        let resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}";
         let _ = stream.write_all(resp.as_bytes());
         return;
     }

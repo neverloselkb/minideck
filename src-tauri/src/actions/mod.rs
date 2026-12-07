@@ -55,7 +55,6 @@ fn execute_action_with_depth(action: &ActionConfig, cfg: &AppConfig, depth: u8) 
 
     match action {
         ActionConfig::BrowserMute { browser, site } => {
-            let has_site = site.as_deref().map(str::trim).is_some_and(|s| !s.is_empty());
             match browser_bridge::send_command(
                 browser.as_deref(),
                 site.as_deref(),
@@ -72,13 +71,6 @@ fn execute_action_with_depth(action: &ActionConfig, cfg: &AppConfig, depth: u8) 
                     audio_status: None,
                 },
                 Ok(None) => {
-                    if has_site {
-                        return ActionOutcome {
-                            ok: false,
-                            message: "브라우저 확장프로그램이 연결되지 않았습니다. (browser-extension 로드 필요)".to_string(),
-                            audio_status: None,
-                        };
-                    }
                     let target_procs =
                         browser_filter_to_processes(browser.as_deref(), &cfg.browser_processes);
                     match audio::toggle_browser_mute(&target_procs) {
@@ -120,11 +112,6 @@ fn execute_action_with_depth(action: &ActionConfig, cfg: &AppConfig, depth: u8) 
             }
         }
         ActionConfig::MediaPlayPause { browser, site } => {
-            let has_filter = site.as_deref().map(str::trim).is_some_and(|s| !s.is_empty())
-                || browser
-                    .as_deref()
-                    .map(str::trim)
-                    .is_some_and(|s| !s.is_empty());
             match browser_bridge::send_command(
                 browser.as_deref(),
                 site.as_deref(),
@@ -141,10 +128,25 @@ fn execute_action_with_depth(action: &ActionConfig, cfg: &AppConfig, depth: u8) 
                     audio_status: None,
                 },
                 Ok(None) => {
-                    if has_filter {
+                    if let Ok(Some(outcome)) = media::toggle_smtc_play_pause(
+                        browser.as_deref(),
+                        site.as_deref(),
+                        &cfg.browser_processes,
+                    ) {
+                        let short_label: String = outcome.label.chars().take(28).collect();
+                        let suffix = if outcome.label.chars().count() > 28 {
+                            "…"
+                        } else {
+                            ""
+                        };
+                        let state = if outcome.now_playing {
+                            "재생"
+                        } else {
+                            "일시정지"
+                        };
                         return ActionOutcome {
-                            ok: false,
-                            message: "브라우저 확장프로그램이 연결되지 않았습니다. (browser-extension 로드 필요)".to_string(),
+                            ok: true,
+                            message: format!("{}{} {}", short_label, suffix, state),
                             audio_status: None,
                         };
                     }

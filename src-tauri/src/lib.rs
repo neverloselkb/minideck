@@ -45,20 +45,23 @@ fn save_config(
     state: State<AppState>,
     mut new_config: AppConfig,
 ) -> Result<Vec<String>, String> {
-    let hotkeys_changed = if let Ok(mut guard) = state.config.lock() {
-        let changed = guard.deck_toggle_hotkey != new_config.deck_toggle_hotkey
+    let (hotkeys_changed, always_on_top_changed) = if let Ok(mut guard) = state.config.lock() {
+        let hk_changed = guard.deck_toggle_hotkey != new_config.deck_toggle_hotkey
             || guard.palette_hotkey != new_config.palette_hotkey;
+        let top_changed = guard.always_on_top != new_config.always_on_top;
         new_config.window_position = guard.window_position;
         new_config.window_size = guard.window_size;
         save_config_to_path(&state.config_path, &new_config)?;
         *guard = new_config.clone();
-        changed
+        (hk_changed, top_changed)
     } else {
         save_config_to_path(&state.config_path, &new_config)?;
-        true
+        (true, true)
     };
-    if let Some(deck) = app.get_webview_window("deck") {
-        let _ = deck.set_always_on_top(new_config.always_on_top);
+    if always_on_top_changed {
+        if let Some(deck) = app.get_webview_window("deck") {
+            let _ = deck.set_always_on_top(new_config.always_on_top);
+        }
     }
     let hotkey_warnings = if hotkeys_changed {
         hotkeys::sync_hotkeys(&app, &new_config)
@@ -204,6 +207,8 @@ fn set_deck_interactive(
                 let _ = actions::window_switch::focus_hwnd(raw.0 as isize);
             }
             let _ = deck.set_focus();
+        } else {
+            let _ = win_focus::bring_to_front_no_activate(&deck);
         }
     }
     Ok(())
@@ -233,10 +238,27 @@ fn hide_palette(app: AppHandle) {
 }
 
 #[tauri::command]
-fn hide_deck(app: AppHandle) {
+fn hide_deck(app: AppHandle, state: State<AppState>) {
+    let was_interactive = state.deck_interactive.swap(false, Ordering::Relaxed);
+    if was_interactive {
+        if let Ok(cfg) = state.config.lock() {
+            let _ = hotkeys::sync_hotkeys(&app, &cfg);
+        }
+    }
     if let Some(deck) = app.get_webview_window("deck") {
         let _ = deck.hide();
+        if was_interactive {
+            let _ = win_focus::set_no_activate(&deck, true);
+        }
     }
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle, state: State<AppState>) {
+    if let Ok(guard) = state.config.lock() {
+        let _ = save_config_to_path(&state.config_path, &guard);
+    }
+    app.exit(0);
 }
 
 #[tauri::command]
@@ -305,13 +327,26 @@ fn acquire_single_instance_mutex() -> Option<windows::Win32::Foundation::HANDLE>
         let handle = CreateMutexW(None, false, PCWSTR(name.as_ptr())).ok()?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
             let _ = CloseHandle(handle);
-            let title: Vec<u16> = OsStr::new("MiniDeck")
-                .encode_wide()
-                .chain(std::iter::once(0))
-                .collect();
-            if let Ok(hwnd) = FindWindowW(PCWSTR::null(), PCWSTR(title.as_ptr())) {
-                if !hwnd.0.is_null() {
-                    let _ = ShowWindow(hwnd, SW_SHOWNA);
+            // Ask the running Tauri instance to show the deck properly (waking WebView2)
+            let woke_via_ipc = std::net::TcpStream::connect_timeout(
+                &std::net::SocketAddr::from(([127, 0, 0, 1], browser_bridge::BRIDGE_PORT)),
+                Duration::from_millis(500),
+            )
+            .and_then(|mut s| {
+                use std::io::Write;
+                let _ = s.set_write_timeout(Some(Duration::from_millis(500)));
+                s.write_all(b"GET /show HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            })
+            .is_ok();
+            if !woke_via_ipc {
+                let title: Vec<u16> = OsStr::new("MiniDeck")
+                    .encode_wide()
+                    .chain(std::iter::once(0))
+                    .collect();
+                if let Ok(hwnd) = FindWindowW(PCWSTR::null(), PCWSTR(title.as_ptr())) {
+                    if !hwnd.0.is_null() {
+                        let _ = ShowWindow(hwnd, SW_SHOWNA);
+                    }
                 }
             }
             return None;
@@ -372,8 +407,8 @@ pub fn run() {
             deck_interactive: AtomicBool::new(false),
         })
         .setup(move |app| {
-            browser_bridge::start_server();
             let handle = app.handle();
+            browser_bridge::start_server(handle.clone());
 
             // System tray
             let show_deck = MenuItem::with_id(handle, "toggle_deck", "덱 보이기 / 숨기기", true, None::<&str>)?;
@@ -405,15 +440,19 @@ pub fn run() {
                     }
                     _ => {}
                 })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
+                .on_tray_icon_event(|tray, event| match event {
+                    TrayIconEvent::Click {
                         button: MouseButton::Left,
                         button_state: MouseButtonState::Up,
                         ..
-                    } = event
-                    {
-                        hotkeys::toggle_deck_window(tray.app_handle());
                     }
+                    | TrayIconEvent::DoubleClick {
+                        button: MouseButton::Left,
+                        ..
+                    } => {
+                        hotkeys::show_deck_window(tray.app_handle());
+                    }
+                    _ => {}
                 })
                 .build(app)?;
 
@@ -535,6 +574,7 @@ pub fn run() {
             list_running_windows,
             hide_palette,
             hide_deck,
+            quit_app,
             set_always_on_top,
             open_config_folder,
             get_connected_browsers,

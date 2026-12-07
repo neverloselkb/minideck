@@ -2,9 +2,9 @@
 use windows::Win32::{
     Foundation::HWND,
     UI::WindowsAndMessaging::{
-        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE,
-        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNA,
-        WS_EX_NOACTIVATE,
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_TOP,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+        SW_SHOWNA, WS_EX_NOACTIVATE,
     },
 };
 
@@ -57,16 +57,34 @@ pub fn set_no_activate(window: &tauri::WebviewWindow, enable: bool) -> Result<()
 }
 
 #[cfg(windows)]
-pub fn show_no_activate(window: &tauri::WebviewWindow) -> Result<(), String> {
-    set_no_activate(window, true)?;
+pub fn bring_to_front_no_activate(window: &tauri::WebviewWindow) -> Result<(), String> {
     let raw = window
         .hwnd()
         .map_err(|e| format!("창 핸들 조회 실패: {}", e))?;
     let hwnd = HWND(raw.0);
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOWNA);
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_TOP,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
     }
     Ok(())
+}
+
+#[cfg(windows)]
+pub fn show_no_activate(window: &tauri::WebviewWindow) -> Result<(), String> {
+    set_no_activate(window, true)?;
+    if window.is_minimized().unwrap_or(false) {
+        let _ = window.unminimize();
+    }
+    let _ = window.show();
+    bring_to_front_no_activate(window)
 }
 
 #[cfg(test)]

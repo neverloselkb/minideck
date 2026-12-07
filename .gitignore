@@ -1,5 +1,70 @@
+# Dependencies
 node_modules/
+
+# Frontend build & cache
 dist/
+dist-ssr/
+.vite/
+.cache/
+
+# Rust / Tauri build artifacts & generated files
 src-tauri/target/
+src-tauri/gen/
+src-tauri/WixTools/
+*.rs.bk
+
+# Compiled binaries & installers
+*.exe
+*.msi
+*.dll
+*.pdb
+*.dmg
+*.AppImage
+*.deb
+
+# Security: environment variables, keys, certificates & local secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.crt
+*.cer
+*secret*
+*credential*
+*.token
+
+# User runtime config & backups (may contain local file paths / snippets)
+config.json
+config.json.bak
+config.json.tmp
+tauri.conf.local.json
+
+# Logs & temporary files
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.tmp
+*.bak
+*.swp
+*.swo
+*~
+
+# IDE / Editor / Agent working docs
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.local
+docs/superpowers/
+
+# OS metadata
 .DS_Store
 Thumbs.db
+ehthumbs.db
+desktop.ini

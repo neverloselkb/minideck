@@ -29,6 +29,7 @@ export const api = {
   listRunningWindows: () => invoke<RunningWindow[]>("list_running_windows"),
   hidePalette: () => invoke<void>("hide_palette"),
   hideDeck: () => invoke<void>("hide_deck"),
+  quitApp: () => invoke<void>("quit_app"),
   setAlwaysOnTop: (enabled: boolean) =>
     invoke<void>("set_always_on_top", { enabled }),
   openConfigFolder: () => invoke<void>("open_config_folder"),

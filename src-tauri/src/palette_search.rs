@@ -286,6 +286,7 @@ mod tests {
             label: "Discord 열기".to_string(),
             icon: "💬".to_string(),
             icon_image: None,
+            icon_image_scale: 100,
             color: "#222".to_string(),
             hotkey: None,
             action: ActionConfig::SwitchWindow {

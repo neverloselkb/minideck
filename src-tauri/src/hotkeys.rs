@@ -12,24 +12,30 @@ pub fn normalize_shortcut(raw: &str) -> Option<String> {
     Some(trimmed.to_string())
 }
 
+pub fn show_deck_window(app: &AppHandle) {
+    if let Some(deck) = app.get_webview_window("deck") {
+        let interactive = app
+            .state::<AppState>()
+            .deck_interactive
+            .load(std::sync::atomic::Ordering::Relaxed);
+        if interactive {
+            let _ = win_focus::set_no_activate(&deck, false);
+            let _ = deck.show();
+            let _ = deck.set_focus();
+        } else {
+            let _ = win_focus::show_no_activate(&deck);
+        }
+        let _ = deck.emit("deck-shown", ());
+    }
+}
+
 pub fn toggle_deck_window(app: &AppHandle) {
     if let Some(deck) = app.get_webview_window("deck") {
         let visible = deck.is_visible().unwrap_or(false);
         if visible {
             let _ = deck.hide();
         } else {
-            let interactive = app
-                .state::<AppState>()
-                .deck_interactive
-                .load(std::sync::atomic::Ordering::Relaxed);
-            if interactive {
-                let _ = win_focus::set_no_activate(&deck, false);
-                let _ = deck.show();
-                let _ = deck.set_focus();
-            } else {
-                let _ = win_focus::show_no_activate(&deck);
-            }
-            let _ = deck.emit("deck-shown", ());
+            show_deck_window(app);
         }
     }
 }

@@ -149,6 +149,8 @@ pub struct Tile {
     pub icon: String,
     #[serde(default)]
     pub icon_image: Option<String>,
+    #[serde(default = "default_icon_image_scale")]
+    pub icon_image_scale: u8,
     #[serde(default = "default_color")]
     pub color: String,
     #[serde(default)]
@@ -158,6 +160,10 @@ pub struct Tile {
 
 fn default_icon() -> String {
     "⚡".to_string()
+}
+
+fn default_icon_image_scale() -> u8 {
+    100
 }
 
 fn default_color() -> String {
@@ -218,6 +224,34 @@ fn default_bg_dim() -> u8 {
     35
 }
 
+fn default_theme() -> String {
+    "obsidian".to_string()
+}
+
+fn default_tile_style() -> String {
+    "keycap".to_string()
+}
+
+fn default_press_effect() -> String {
+    "ripple".to_string()
+}
+
+fn default_click_sound() -> String {
+    "soft".to_string()
+}
+
+fn default_tile_radius() -> u8 {
+    14
+}
+
+fn default_layout_orientation() -> String {
+    "horizontal".to_string()
+}
+
+fn default_close_behavior() -> String {
+    "ask".to_string()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppConfig {
     #[serde(default = "default_columns")]
@@ -246,6 +280,20 @@ pub struct AppConfig {
     pub background_image: Option<String>,
     #[serde(default = "default_bg_dim")]
     pub background_dim: u8,
+    #[serde(default = "default_theme")]
+    pub theme: String,
+    #[serde(default = "default_tile_style")]
+    pub tile_style: String,
+    #[serde(default = "default_press_effect")]
+    pub press_effect: String,
+    #[serde(default = "default_click_sound")]
+    pub click_sound: String,
+    #[serde(default = "default_tile_radius")]
+    pub tile_radius: u8,
+    #[serde(default = "default_layout_orientation")]
+    pub layout_orientation: String,
+    #[serde(default = "default_close_behavior")]
+    pub close_behavior: String,
     #[serde(default = "default_tiles")]
     pub tiles: Vec<Tile>,
 }
@@ -257,6 +305,7 @@ fn default_tiles() -> Vec<Tile> {
             label: "YouTube 음소거".to_string(),
             icon: "🔇".to_string(),
             icon_image: None,
+            icon_image_scale: default_icon_image_scale(),
             color: "#3b2232".to_string(),
             hotkey: None,
             action: ActionConfig::BrowserMute {
@@ -269,6 +318,7 @@ fn default_tiles() -> Vec<Tile> {
             label: "YouTube 재생".to_string(),
             icon: "⏯️".to_string(),
             icon_image: None,
+            icon_image_scale: default_icon_image_scale(),
             color: "#1e3246".to_string(),
             hotkey: None,
             action: ActionConfig::MediaPlayPause {
@@ -281,6 +331,7 @@ fn default_tiles() -> Vec<Tile> {
             label: "볼륨 -".to_string(),
             icon: "🔉".to_string(),
             icon_image: None,
+            icon_image_scale: default_icon_image_scale(),
             color: "#22293a".to_string(),
             hotkey: None,
             action: ActionConfig::VolumeDelta { delta: -5 },
@@ -290,6 +341,7 @@ fn default_tiles() -> Vec<Tile> {
             label: "볼륨 +".to_string(),
             icon: "🔊".to_string(),
             icon_image: None,
+            icon_image_scale: default_icon_image_scale(),
             color: "#22293a".to_string(),
             hotkey: None,
             action: ActionConfig::VolumeDelta { delta: 5 },
@@ -299,6 +351,7 @@ fn default_tiles() -> Vec<Tile> {
             label: "스크린샷".to_string(),
             icon: "📸".to_string(),
             icon_image: None,
+            icon_image_scale: default_icon_image_scale(),
             color: "#20342f".to_string(),
             hotkey: None,
             action: ActionConfig::Screenshot {
@@ -310,6 +363,7 @@ fn default_tiles() -> Vec<Tile> {
             label: "스샷 폴더".to_string(),
             icon: "📂".to_string(),
             icon_image: None,
+            icon_image_scale: default_icon_image_scale(),
             color: "#2c2b22".to_string(),
             hotkey: None,
             action: ActionConfig::OpenScreenshotFolder,
@@ -339,6 +393,13 @@ pub fn default_config() -> AppConfig {
         background_color: default_bg_color(),
         background_image: None,
         background_dim: default_bg_dim(),
+        theme: default_theme(),
+        tile_style: default_tile_style(),
+        press_effect: default_press_effect(),
+        click_sound: default_click_sound(),
+        tile_radius: default_tile_radius(),
+        layout_orientation: default_layout_orientation(),
+        close_behavior: default_close_behavior(),
         tiles: default_tiles(),
     }
 }
@@ -473,5 +534,36 @@ mod tests {
         assert_eq!(parsed.volume_step, 5);
         assert_eq!(parsed.deck_toggle_hotkey, "Ctrl+Shift+D");
         assert_eq!(parsed.palette_hotkey, "Ctrl+Shift+Space");
+        assert_eq!(parsed.theme, "obsidian");
+        assert_eq!(parsed.tile_style, "keycap");
+        assert_eq!(parsed.press_effect, "ripple");
+        assert_eq!(parsed.click_sound, "soft");
+        assert_eq!(parsed.tile_radius, 14);
+        assert_eq!(parsed.layout_orientation, "horizontal");
+        assert_eq!(parsed.close_behavior, "ask");
+    }
+
+    #[test]
+    fn test_appearance_fields_roundtrip() {
+        let path = temp_path("appearance_roundtrip");
+        let mut cfg = default_config();
+        cfg.theme = "midnight".to_string();
+        cfg.tile_style = "glass".to_string();
+        cfg.press_effect = "glow".to_string();
+        cfg.click_sound = "mechanical".to_string();
+        cfg.tile_radius = 18;
+        cfg.layout_orientation = "vertical".to_string();
+        cfg.close_behavior = "exit".to_string();
+        save_config_to_path(&path, &cfg).expect("save should succeed");
+        let (loaded, warning) = load_config_from_path(&path);
+        assert!(warning.is_none());
+        assert_eq!(loaded.theme, "midnight");
+        assert_eq!(loaded.tile_style, "glass");
+        assert_eq!(loaded.press_effect, "glow");
+        assert_eq!(loaded.click_sound, "mechanical");
+        assert_eq!(loaded.tile_radius, 18);
+        assert_eq!(loaded.layout_orientation, "vertical");
+        assert_eq!(loaded.close_behavior, "exit");
+        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 }

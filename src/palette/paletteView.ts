@@ -1,11 +1,18 @@
 import { api } from "../api";
 import type { PaletteItem } from "../types";
+import { icons } from "../ui/icons";
+import { applyAppearanceToDocument } from "../ui/themes";
 
 export async function mountPaletteView(root: HTMLElement): Promise<void> {
+  const initialCfg = await api.getConfig().catch(() => null);
+  if (initialCfg) {
+    applyAppearanceToDocument(initialCfg);
+  }
+
   root.innerHTML = `
     <div class="palette-shell">
       <div class="palette-input-wrap">
-        <span>🔎</span>
+        <span class="palette-search-icon" aria-hidden="true">${icons.search}</span>
         <input
           id="palette-input"
           class="palette-input"
@@ -14,7 +21,7 @@ export async function mountPaletteView(root: HTMLElement): Promise<void> {
           spellcheck="false"
           placeholder="명령어, 앱, 창 이름 검색... (예: mute, play, vol 40, ss)"
         />
-        <span class="palette-hint">ESC 닫기</span>
+        <span class="palette-hint">ESC</span>
       </div>
       <div class="palette-list" id="palette-list"></div>
     </div>
@@ -113,6 +120,10 @@ export async function mountPaletteView(root: HTMLElement): Promise<void> {
       e.preventDefault();
       void runSelected(selectedIdx);
     }
+  });
+
+  await api.onConfigUpdated((updated) => {
+    applyAppearanceToDocument(updated);
   });
 
   await api.onPaletteOpened(() => {

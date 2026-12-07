@@ -1,6 +1,22 @@
 import { api } from "../api";
 import type { AppConfig, AudioStatus } from "../types";
-import { openSettingsModal, openTileEditorModal } from "./tileEditorModal";
+import { triggerTilePressEffect } from "../ui/effects";
+import { icons, renderCrossfadeIcon } from "../ui/icons";
+import { playClickSound } from "../ui/sound";
+import {
+  applyAppearanceToDocument,
+  clampImageScale,
+  getThemePreset,
+  normalizeClickSound,
+  normalizeCloseBehavior,
+  normalizeLayoutOrientation,
+  normalizePressEffect,
+} from "../ui/themes";
+import {
+  openCloseConfirmModal,
+  openSettingsModal,
+  openTileEditorModal,
+} from "./tileEditorModal";
 
 export async function mountDeckView(root: HTMLElement): Promise<void> {
   let config: AppConfig = await api.getConfig();
@@ -8,6 +24,11 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
   let toastTimer: number | null = null;
   let editMode = false;
   let suppressNextClick = false;
+
+  applyAppearanceToDocument(config);
+
+  const initialMuted =
+    audioStatus?.master_muted || audioStatus?.master_volume_percent === 0;
 
   root.innerHTML = `
     <div class="deck-shell">
@@ -17,35 +38,68 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
           <span data-tauri-drag-region>MiniDeck</span>
         </div>
         <div class="topbar-actions">
-          <button class="icon-btn" id="btn-edit" title="타일 편집 모드 (켜고 타일 클릭 시 편집)">✏️</button>
-          <button class="icon-btn" id="btn-ext" title="브라우저 확장프로그램 연결 상태 (클릭 시 폴더 열기)">🧩</button>
-          <button class="icon-btn" id="btn-pin" title="항상 위 고정">📌</button>
-          <button class="icon-btn" id="btn-settings" title="설정">⚙️</button>
-          <button class="icon-btn" id="btn-hide" title="트레이로 숨기기">─</button>
+          <button class="icon-btn" id="btn-add-tile" aria-label="타일 추가" title="새 타일 추가">
+            ${icons.plus}
+          </button>
+          <button class="icon-btn" id="btn-edit" aria-label="타일 편집 모드" title="타일 편집 모드 (켜고 타일 클릭 시 편집)">
+            ${renderCrossfadeIcon(icons.edit, icons.editActive, false)}
+          </button>
+          <button class="icon-btn" id="btn-pin" aria-label="항상 위 고정" title="항상 위 고정">
+            ${renderCrossfadeIcon(icons.pin, icons.pinActive, config.always_on_top)}
+          </button>
+          <button class="icon-btn" id="btn-settings" aria-label="설정" title="설정 및 꾸미기">
+            ${icons.settings}
+          </button>
+          <button class="icon-btn" id="btn-hide" aria-label="트레이로 숨기기" title="트레이로 숨기기">
+            ${icons.minimize}
+          </button>
+          <button class="icon-btn icon-btn-close" id="btn-close" aria-label="닫기" title="닫기">
+            ${icons.close}
+          </button>
         </div>
       </div>
 
-      <div class="volume-bar">
-        <span id="vol-icon">🔊</span>
-        <input id="vol-slider" type="range" min="0" max="100" value="${audioStatus?.master_volume_percent ?? 50}" />
-        <span class="volume-val" id="vol-val">${audioStatus?.master_volume_percent ?? "--"}%</span>
-      </div>
+      <div class="deck-body">
+        <div class="volume-bar">
+          <span class="volume-icon-wrap" id="vol-icon" aria-hidden="true">
+            ${renderCrossfadeIcon(icons.volumeOn, icons.volumeMuted, Boolean(initialMuted))}
+          </span>
+          <input
+            class="volume-slider"
+            id="vol-slider"
+            type="range"
+            min="0"
+            max="100"
+            aria-label="마스터 볼륨"
+            value="${audioStatus?.master_volume_percent ?? 50}"
+          />
+          <span class="volume-val" id="vol-val">${audioStatus?.master_volume_percent ?? "--"}%</span>
+        </div>
 
-      <div class="deck-grid" id="deck-grid"></div>
+        <div class="deck-grid" id="deck-grid"></div>
+      </div>
     </div>
     <div class="toast" id="toast"></div>
   `;
 
   const gridEl = root.querySelector("#deck-grid") as HTMLDivElement;
+  const addTileBtn = root.querySelector("#btn-add-tile") as HTMLButtonElement;
   const editBtn = root.querySelector("#btn-edit") as HTMLButtonElement;
-  const extBtn = root.querySelector("#btn-ext") as HTMLButtonElement;
   const pinBtn = root.querySelector("#btn-pin") as HTMLButtonElement;
   const settingsBtn = root.querySelector("#btn-settings") as HTMLButtonElement;
   const hideBtn = root.querySelector("#btn-hide") as HTMLButtonElement;
+  const closeBtn = root.querySelector("#btn-close") as HTMLButtonElement;
   const volSlider = root.querySelector("#vol-slider") as HTMLInputElement;
   const volVal = root.querySelector("#vol-val") as HTMLSpanElement;
   const volIcon = root.querySelector("#vol-icon") as HTMLSpanElement;
   const toastEl = root.querySelector("#toast") as HTMLDivElement;
+
+  const setSwapState = (container: HTMLElement, active: boolean) => {
+    const swap = container.querySelector(".icon-swap");
+    if (swap) {
+      swap.classList.toggle("is-active", active);
+    }
+  };
 
   const showToast = (msg: string, isError = false) => {
     toastEl.textContent = msg;
@@ -61,43 +115,65 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
     if (!audioStatus) return;
     volSlider.value = String(audioStatus.master_volume_percent);
     volVal.textContent = `${audioStatus.master_volume_percent}%`;
-    volIcon.textContent = audioStatus.master_muted || audioStatus.master_volume_percent === 0 ? "🔇" : "🔊";
+    const isMuted = audioStatus.master_muted || audioStatus.master_volume_percent === 0;
+    setSwapState(volIcon, isMuted);
   };
 
-  const applyDeckBackground = () => {
-    const bgColor = config.background_color || "#0f1117";
-    gridEl.style.backgroundColor = bgColor;
-    if (isSafeImageDataUrl(config.background_image)) {
-      const dim = Math.max(0, Math.min(85, config.background_dim ?? 35)) / 100;
-      gridEl.style.backgroundImage = `linear-gradient(rgba(0, 0, 0, ${dim}), rgba(0, 0, 0, ${dim})), url("${config.background_image}")`;
+  const applyDeckBackground = (targetCfg: AppConfig = config) => {
+    const preset = getThemePreset(targetCfg.theme);
+    const rawBg = (targetCfg.background_color || "").trim().toLowerCase();
+    const isDefaultBg =
+      !rawBg || rawBg === "#0f1117" || rawBg === preset.bg.toLowerCase();
+
+    if (isSafeImageDataUrl(targetCfg.background_image)) {
+      const dim = Math.max(0, Math.min(85, targetCfg.background_dim ?? 35)) / 100;
+      gridEl.style.backgroundColor = isDefaultBg ? "" : targetCfg.background_color;
+      gridEl.style.backgroundImage = `linear-gradient(rgba(0, 0, 0, ${dim}), rgba(0, 0, 0, ${dim})), url("${targetCfg.background_image}")`;
       gridEl.classList.add("has-bg-image");
     } else {
-      gridEl.style.backgroundImage = "none";
+      gridEl.style.backgroundColor = isDefaultBg ? "" : targetCfg.background_color;
+      gridEl.style.backgroundImage = "";
       gridEl.classList.remove("has-bg-image");
     }
   };
 
+  const applyGridLayout = (targetCfg: AppConfig = config) => {
+    const count = Math.max(2, Math.min(6, targetCfg.columns));
+    const orientation = normalizeLayoutOrientation(targetCfg.layout_orientation);
+    if (orientation === "vertical") {
+      gridEl.style.gridTemplateColumns = "";
+      gridEl.style.gridTemplateRows = `repeat(${count}, minmax(62px, 1fr))`;
+    } else {
+      gridEl.style.gridTemplateRows = "";
+      gridEl.style.gridTemplateColumns = `repeat(${count}, minmax(0, 1fr))`;
+    }
+  };
+
   const renderGrid = () => {
-    applyDeckBackground();
+    applyAppearanceToDocument(config);
+    applyDeckBackground(config);
+    applyGridLayout(config);
     pinBtn.classList.toggle("active", config.always_on_top);
+    setSwapState(pinBtn, config.always_on_top);
     editBtn.classList.toggle("active", editMode);
-    gridEl.style.gridTemplateColumns = `repeat(${Math.max(2, Math.min(6, config.columns))}, minmax(0, 1fr))`;
+    setSwapState(editBtn, editMode);
     gridEl.innerHTML = "";
 
     config.tiles.forEach((tile, idx) => {
       const btn = document.createElement("button");
       const safeIconImg = isSafeImageDataUrl(tile.icon_image) ? tile.icon_image : null;
+      const imgScale = clampImageScale(tile.icon_image_scale);
+      const isCoverImg = Boolean(safeIconImg && imgScale >= 100);
       const classes = ["tile"];
       if (editMode) classes.push("editing");
       if (safeIconImg) classes.push("has-image");
+      if (isCoverImg) classes.push("has-image-cover");
       if (!tile.label.trim()) classes.push("no-label");
       btn.className = classes.join(" ");
-      if (safeIconImg) {
-        btn.style.backgroundColor = tile.color || "#232836";
-        btn.style.backgroundImage = `url("${safeIconImg}")`;
-      } else {
-        btn.style.background = tile.color || "#232836";
-      }
+
+      const tileColor = tile.color || "#1e2433";
+      btn.style.setProperty("--tile-bg", tileColor);
+
       btn.dataset.tileIdx = String(idx);
       btn.title = editMode ? `${tile.label} (클릭: 편집 · 드래그: 위치 이동)` : tile.label;
 
@@ -201,13 +277,21 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
       const labelHtml = tile.label.trim()
         ? `<span class="tile-label">${escapeHtml(tile.label)}</span>`
         : "";
+      const imgHtml = safeIconImg
+        ? isCoverImg
+          ? `<img class="tile-img is-cover" src="${safeIconImg}" alt=""${
+              imgScale > 100 ? ` style="transform:scale(${(imgScale / 100).toFixed(2)});"` : ""
+            } />`
+          : `<img class="tile-img is-contained" src="${safeIconImg}" alt="" style="width:${imgScale}%;height:${imgScale}%;" />`
+        : "";
       btn.innerHTML = `
+        ${imgHtml}
         ${badgeHtml}
         ${safeIconImg ? "" : `<span class="tile-icon">${escapeHtml(tile.icon)}</span>`}
         ${labelHtml}
       `;
 
-      btn.addEventListener("click", async () => {
+      btn.addEventListener("click", async (e) => {
         if (suppressNextClick) {
           suppressNextClick = false;
           return;
@@ -224,8 +308,10 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
           });
           return;
         }
-        btn.classList.add("pressed");
-        window.setTimeout(() => btn.classList.remove("pressed"), 110);
+
+        triggerTilePressEffect(btn, normalizePressEffect(config.press_effect), e);
+        playClickSound(normalizeClickSound(config.click_sound));
+
         try {
           const outcome = await api.executeTile(tile.id);
           if (outcome.audio_status) {
@@ -241,57 +327,24 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
 
       gridEl.appendChild(btn);
     });
+  };
 
-    const addBtn = document.createElement("button");
-    addBtn.className = "tile add-tile";
-    addBtn.innerHTML = `
-      <span class="tile-icon">＋</span>
-      <span class="tile-label">타일 추가</span>
-    `;
-    addBtn.addEventListener("click", () => {
-      void openTileEditorModal(config, null, (updated, warnings) => {
-        config = updated;
-        renderGrid();
-        if (warnings.length > 0) {
-          showToast(warnings[0], true);
-        } else {
-          showToast("새 타일 추가됨");
-        }
-      });
+  addTileBtn.addEventListener("click", () => {
+    void openTileEditorModal(config, null, (updated, warnings) => {
+      config = updated;
+      renderGrid();
+      if (warnings.length > 0) {
+        showToast(warnings[0], true);
+      } else {
+        showToast("새 타일 추가됨");
+      }
     });
-    gridEl.appendChild(addBtn);
-  };
-
-  const refreshExtensionStatus = async () => {
-    const connected = await api.getConnectedBrowsers().catch(() => []);
-    if (connected.length > 0) {
-      extBtn.classList.add("active");
-      extBtn.title = `브라우저 브리지 연결됨: ${connected.join(", ")} (클릭 시 확장 폴더 열기)`;
-    } else {
-      extBtn.classList.remove("active");
-      extBtn.title = "브라우저 확장프로그램 미연결 — 클릭해서 browser-extension 폴더 열기";
-    }
-  };
+  });
 
   editBtn.addEventListener("click", () => {
     editMode = !editMode;
     renderGrid();
     showToast(editMode ? "편집 모드 켜짐 (클릭: 수정 · 드래그: 이동)" : "편집 모드 꺼짐");
-  });
-
-  extBtn.addEventListener("click", async () => {
-    const connected = await api.getConnectedBrowsers().catch(() => []);
-    await refreshExtensionStatus();
-    try {
-      await api.openExtensionFolder();
-      if (connected.length > 0) {
-        showToast(`연결됨(${connected.join(", ")}) · 확장 폴더 열림`);
-      } else {
-        showToast("browser-extension 폴더를 열었습니다. 크롬/엣지에 로드해 주세요.");
-      }
-    } catch (err) {
-      showToast(String(err), true);
-    }
   });
 
   pinBtn.addEventListener("click", async () => {
@@ -300,6 +353,7 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
       await api.setAlwaysOnTop(next);
       config.always_on_top = next;
       pinBtn.classList.toggle("active", next);
+      setSwapState(pinBtn, next);
       showToast(next ? "항상 위 고정 켜짐" : "항상 위 고정 꺼짐");
     } catch (err) {
       showToast(String(err), true);
@@ -307,19 +361,42 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
   });
 
   settingsBtn.addEventListener("click", () => {
-    void openSettingsModal(config, (updated, warnings) => {
-      config = updated;
-      renderGrid();
-      if (warnings.length > 0) {
-        showToast(warnings[0], true);
-      } else {
-        showToast("설정 저장됨");
+    void openSettingsModal(
+      config,
+      (updated, warnings) => {
+        config = updated;
+        renderGrid();
+        if (warnings.length > 0) {
+          showToast(warnings[0], true);
+        } else {
+          showToast("설정 저장됨");
+        }
+      },
+      (previewCfg) => {
+        applyAppearanceToDocument(previewCfg);
+        applyDeckBackground(previewCfg);
+        applyGridLayout(previewCfg);
       }
-    });
+    );
   });
 
   hideBtn.addEventListener("click", () => {
     void api.hideDeck();
+  });
+
+  closeBtn.addEventListener("click", () => {
+    const behavior = normalizeCloseBehavior(config.close_behavior);
+    if (behavior === "minimize") {
+      void api.hideDeck();
+      return;
+    }
+    if (behavior === "exit") {
+      void api.quitApp();
+      return;
+    }
+    void openCloseConfirmModal(config, (updated) => {
+      config = updated;
+    });
   });
 
   volSlider.addEventListener("input", () => {
@@ -354,12 +431,10 @@ export async function mountDeckView(root: HTMLElement): Promise<void> {
     audioStatus = await api.getAudioStatus().catch(() => audioStatus);
     syncVolumeUI();
     renderGrid();
-    void refreshExtensionStatus();
   });
 
   syncVolumeUI();
   renderGrid();
-  void refreshExtensionStatus();
 
   const warnings = await api.getStartupWarnings();
   if (warnings.length > 0) {
