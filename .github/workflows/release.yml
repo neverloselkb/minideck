@@ -1,0 +1,66 @@
+name: Release MiniDeck
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "릴리즈 태그 (예: v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Run Rust unit tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build release executable
+        run: npm run tauri -- build --no-bundle
+
+      - name: Package MiniDeck.exe and zip archive
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          Copy-Item -Force "src-tauri/target/release/minideck.exe" "release-assets/MiniDeck.exe"
+          Compress-Archive -Force -Path "release-assets/MiniDeck.exe","README.md" -DestinationPath "release-assets/MiniDeck-$env:RELEASE_TAG-windows-x64.zip"
+          Get-ChildItem release-assets
+
+      - name: Create GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          $zipPath = "release-assets/MiniDeck-$env:RELEASE_TAG-windows-x64.zip"
+          $exePath = "release-assets/MiniDeck.exe"
+          $notes = "## MiniDeck $env:RELEASE_TAG (Windows x64)`n`n### 다운로드 파일`n- **MiniDeck.exe**: 단일 실행 파일 (별도 설치 없이 바로 실행)`n- **MiniDeck-$env:RELEASE_TAG-windows-x64.zip**: 실행 파일 + README 포함 압축 파일"
+          gh release create $env:RELEASE_TAG $exePath $zipPath --title "MiniDeck $env:RELEASE_TAG" --notes $notes --latest
